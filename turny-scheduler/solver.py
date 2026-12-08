@@ -2,9 +2,11 @@
 CP-SAT (OR-Tools) per Turny — input JSON da Next (`problem`).
 
 Obiettivo «best effort»: copertura minima e massimali contrattuali sono soft (penalità + alert);
-**Obblighi scheda** (requiredDates / requiredShifts) sono HARD sulle assegnazioni: non si ignorano.
-Co-presenza «insieme» / «non insieme» e i vincoli tra giorni sono preferiti ma rilassabili nel target
-(penalità) così il piano non diventa INFEASIBLE; copertura sotto minimo resta soft. DEVE e indisponibilità restano rigidi.
+**Obblighi scheda del periodo** (requiredDates / requiredShifts = DEVE sul mese) sono HARD e
+**vincono sempre** sui vincoli generali: composizione ruoli, riposo dopo notte, giorni consecutivi
+e regole giorno→giorno sul giorno DEVE. Se metti 3 DEVE su una fascia da 2, restano 3.
+Co-presenza «insieme» / «non insieme» e i vincoli tra giorni (fuori DEVE) sono preferiti ma rilassabili.
+Copertura sotto minimo resta soft. Indisponibilità restano rigide (salvo unlock/DEVE sullo stesso slot).
 Il bilanciamento turni tra persone normali è affidato a W_SPREAD (gap max−min, esclusi extra disponibilità).
 Extra disponibilità: priorità al riempimento del tetto (W_EXTRA_UNDER), preferenza sulle assegnazioni
 (W_EXTRA_SLOT), tetto mensile superabile con penalità bassa (W_EXTRA_OVER) per chiudere buchi organici;
@@ -83,6 +85,124 @@ def _bump_consecutive(members: list[dict[str, Any]], extra: int) -> list[dict[st
     for m in out:
         k = int(m.get("maxConsecutiveDays") or 6)
         m["maxConsecutiveDays"] = max(1, k + extra)
+    return out
+
+
+def _member_display(m: dict[str, Any]) -> str:
+    return str(m.get("label") or m.get("id") or "?")
+
+
+def _pressure_alerts_for_problem(problem: dict[str, Any], *, limit: int = 12) -> list[dict[str, Any]]:
+    """Messaggi concreti quando CP-SAT è INFEASIBLE: chi/dove è troppo stretto."""
+    dates = [str(d) for d in (problem.get("dates") or [])]
+    shift_types = list(problem.get("shiftTypes") or [])
+    members = list(problem.get("members") or [])
+    if not dates or not shift_types or not members:
+        return []
+
+    holiday_map: dict[str, dict[str, Any]] = {}
+    for h in problem.get("holidayOverrides") or []:
+        if not isinstance(h, dict):
+            continue
+        dte = str(h.get("date") or "")
+        if not dte:
+            continue
+        holiday_map[dte] = {
+            "mode": str(h.get("mode") or ""),
+            "shiftTypeIds": {str(x) for x in (h.get("shiftTypeIds") or []) if str(x)},
+        }
+
+    alerts: list[dict[str, Any]] = []
+
+    # Persone quasi sempre non disponibili nel periodo
+    for m in members:
+        un_dates = {str(x) for x in (m.get("unavailableDates") or [])}
+        n_off = len(un_dates)
+        if n_off >= max(3, len(dates) - 5):
+            alerts.append(
+                {
+                    "type": "PRESSURE_MEMBER_OFF",
+                    "message": (
+                        f"{_member_display(m)}: non disponibile quasi tutto il periodo "
+                        f"({n_off}/{len(dates)} giorni interi off). "
+                        "Se ti serve in griglia, togli qualche rosso sulla scheda di questo mese."
+                    ),
+                    "memberId": str(m.get("id") or ""),
+                }
+            )
+    # Celle con pochissime persone libere rispetto al minStaff
+    for dte in dates:
+        dow = js_utcdow_from_iso(dte)
+        ho = holiday_map.get(dte)
+        for st in shift_types:
+            sid = str(st["id"])
+            aw = st.get("activeWeekdays") or []
+            if ho:
+                hm = str(ho["mode"])
+                if hm in ("CLOSED", "FESTIVO", "CUSTOM"):
+                    if sid not in ho["shiftTypeIds"]:
+                        continue
+                elif hm == "SUNDAY_LIKE":
+                    if 0 not in aw:
+                        continue
+                elif dow not in aw:
+                    continue
+            elif dow not in aw:
+                continue
+            min_staff = int(st.get("minStaff") or 1)
+            free: list[str] = []
+            for m in members:
+                if dte in set(str(x) for x in (m.get("unavailableDates") or [])):
+                    # DEVE sul giorno/turno sblocca
+                    req_dates = {str(x) for x in (m.get("requiredDates") or [])}
+                    req_pairs = {
+                        f"{str(r.get('date'))}|{str(r.get('shiftTypeId'))}"
+                        for r in (m.get("requiredShifts") or [])
+                        if isinstance(r, dict)
+                    }
+                    if dte not in req_dates and f"{dte}|{sid}" not in req_pairs:
+                        continue
+                blocked_shift = False
+                for p in m.get("unavailableShifts") or []:
+                    if str(p.get("date")) == dte and str(p.get("shiftTypeId")) == sid:
+                        req_pairs = {
+                            f"{str(r.get('date'))}|{str(r.get('shiftTypeId'))}"
+                            for r in (m.get("requiredShifts") or [])
+                            if isinstance(r, dict)
+                        }
+                        if f"{dte}|{sid}" not in req_pairs:
+                            blocked_shift = True
+                            break
+                if blocked_shift:
+                    continue
+                free.append(_member_display(m))
+            if len(free) < min_staff:
+                st_name = str(st.get("name") or sid)
+                alerts.append(
+                    {
+                        "type": "PRESSURE_SLOT",
+                        "message": (
+                            f"{_fmt_date_it(dte)} «{st_name}»: servono {min_staff}, "
+                            f"disponibili {len(free)}"
+                            + (f" ({', '.join(free)})" if free else " (nessuno)")
+                            + ". Allenta i rossi di quel giorno o abbassa il minimo."
+                        ),
+                        "date": dte,
+                        "shiftTypeId": sid,
+                    }
+                )
+
+    # Dedup per message, mantieni ordine
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for a in alerts:
+        msg = str(a.get("message") or "")
+        if not msg or msg in seen:
+            continue
+        seen.add(msg)
+        out.append(a)
+        if len(out) >= limit:
+            break
     return out
 
 
@@ -491,13 +611,13 @@ def _single_cp_solve(
         x_sum_terms = [x[(mi, di, si)] for mi in range(M)]
         max_s = shift_types[si].get("maxStaff")
         have_fixed = fixed_cell.get((dates[di], st_id_at[si]), 0)
-        if max_s is not None and isinstance(max_s, (int, float)) and int(max_s) > n + have_fixed:
-            # maxStaff configurato e > minStaff: consente over-staffing fino a maxStaff.
-            cap_new = max(0, int(max_s) - have_fixed)
+        # I DEVE del periodo possono superare minStaff/maxStaff: n già include len(required).
+        if max_s is not None and isinstance(max_s, (int, float)):
+            cap_new = max(n, max(0, int(max_s) - have_fixed))
             model.Add(sum(x_sum_terms) + slack >= n)
             model.Add(sum(x_sum_terms) <= cap_new)
         else:
-            # maxStaff assente o == minStaff: eguaglianza — slot riempito esattamente a n (comportamento storico).
+            # Senza maxStaff: esattamente n (minStaff o più se ci sono DEVE in eccesso).
             model.Add(sum(x_sum_terms) + slack == n)
         obj_terms.append(W_COVER * slack)
         dte = dates[di]
@@ -576,6 +696,8 @@ def _single_cp_solve(
             continue
 
         if role_hard:
+            # DEVE del periodo vincono sulla composizione ruoli: eccezioni ammesse (es. degenza in fascia PS).
+            req_mis = required_shift_cells.get((di, si), set())
             allowed_ids: set[str] = set()
             roles_info: list[tuple[str, set[str], int]] = []
             for rr0 in rc:
@@ -614,10 +736,12 @@ def _single_cp_solve(
 
             for mi in range(M):
                 mid = str(members[mi].get("id") or "")
-                if mid not in allowed_ids and (mi, di, si) in x:
+                # Chi ha DEVE su questa cella resta assegnabile anche fuori ruolo (eccezione del periodo).
+                if mid not in allowed_ids and mi not in req_mis and (mi, di, si) in x:
                     model.Add(x[(mi, di, si)] == 0)
 
             # Una persona copre al massimo UN ruolo per cella (PS+degenza insieme ≠ 2 posti).
+            # I DEVE fuori ruolo non entrano nei role_fills: occupano posti «eccezione».
             role_fills: dict[tuple[int, str], cp_model.IntVar] = {}
             for mi in range(M):
                 if (mi, di, si) not in x:
@@ -640,16 +764,25 @@ def _single_cp_solve(
                         model.AddImplication(b, x[(mi, di, si)])
                     model.Add(sum(fills) == x[(mi, di, si)])
 
-            for role0, _mset0, n_need0 in roles_info:
+            for role0, mset0, n_need0 in roles_info:
                 rv = [role_fills[(mi, role0)] for mi in range(M) if (mi, role0) in role_fills]
+                # Upper: composizione ordinaria (n_need0), alzata solo se i DEVE del periodo
+                # forzano più gente di quel ruolo (es. 3 DEVE PS su fascia da 2).
+                n_req_role = sum(
+                    1 for mi in req_mis if str(members[mi].get("id") or "") in mset0
+                )
+                ub = max(n_need0, n_req_role)
                 if rv:
-                    model.Add(sum(rv) <= n_need0)
-                slack = model.NewIntVar(0, n_need0, f"role_sl_{di}_{si}_{role0[:12]}")
+                    model.Add(sum(rv) <= ub)
+                slack_cap = max(n_need0, ub)
+                slack = model.NewIntVar(0, slack_cap, f"role_sl_{di}_{si}_{role0[:12]}")
                 if rv:
                     model.Add(sum(rv) + slack >= n_need0)
                 else:
                     model.Add(slack >= n_need0)
-                obj_terms.append((W_COVER // 4) * slack)
+                # Con DEVE sul periodo la composizione resta preferita, non bloccante.
+                w_role = (W_COVER // 4) if not req_mis else (W_COVER // 20)
+                obj_terms.append(w_role * slack)
                 role_slacks.append((slack, n_need0, dte, st_name, sid, role0))
             continue
 
@@ -953,6 +1086,8 @@ def _single_cp_solve(
                 model.Add(sum(hw[mi][j] for j in flex_js) <= k_max)
 
     if rest_after_night:
+        # Regola generale calendario: dopo notte → riposo.
+        # Eccezione: se quel giorno ha un DEVE del periodo, il DEVE vince (emergenza/forzatura).
         night_si = {si for si, st in enumerate(shift_types) if bool(st.get("isNight"))}
         rest_days = max(1, min(int(rest_days_after_night), 3))
         for mi in range(M):
@@ -1209,27 +1344,31 @@ def _single_cp_solve(
 
     if status == cp_model.INFEASIBLE:
         alerts_out: list[dict[str, Any]] = list(pre_alerts)
-        if not alerts_out:
-            n_co = len(co_rules) if co_rules else 0
-            n_dow = len(dow_rules) if dow_rules else 0
-            n_rd = sum(len(m.get("requiredDates") or []) for m in members)
-            n_rs = sum(len(m.get("requiredShifts") or []) for m in members)
-            alerts_out.append(
-                {
-                    "type": "INFEASIBLE_HINT",
-                    "message": (
-                        f"Nessun dettaglio automatico dal singolo vincolo. Riepilogo nel modello: "
-                        f"co-presenza/esclusione {n_co}, vincoli giorni {n_dow}, "
-                        f"obblighi «lavora questo giorno» {n_rd}, obblighi «questo turno» {n_rs}. "
-                        "Co-presenza «insieme» e «non insieme» e i vincoli tra giorni sono rilassabili nel target; "
-                        "restano HARD: DEVE coerenti, indisponibilità, consecutivi (giorni non-DEVE), riposo dopo notte, vincoli su hw."
-                    ),
-                }
-            )
+        # Solo conflitti utili: niente wall of text generico.
+        concrete = [a for a in alerts_out if str(a.get("type") or "") not in ("", "INFEASIBLE_HINT")]
+        if not concrete:
+            pressure = _pressure_alerts_for_problem(problem)
+            if pressure:
+                alerts_out = pressure
+            else:
+                alerts_out = [
+                    {
+                        "type": "INFEASIBLE_HINT",
+                        "message": (
+                            "Piano impossibile con i vincoli attuali. "
+                            "Controlla sulla griglia: troppi giorni rossi, DEVE incompatibili tra loro "
+                            "(stessa persona su fasce che si sovrappongono), o minimi di copertura troppo alti."
+                        ),
+                    }
+                ]
+        else:
+            alerts_out = concrete
+        first = str((alerts_out[0] or {}).get("message") or "").strip()
         return {
             "status": "INFEASIBLE",
-            "message": "Il solver non trova un piano che rispetti tutti i vincoli obbligatori contemporaneamente. "
-            "Controlla gli avvisi sotto e la scheda persona sulla griglia.",
+            "message": first
+            if first
+            else "Generazione impossibile: vedi i punti sotto (persona / giorno / regola).",
             "alerts": alerts_out,
         }
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
@@ -1638,26 +1777,22 @@ def solve_scheduling_problem(payload: dict[str, Any]) -> dict[str, Any]:
             last_unknown = res
 
     if last_infeasible:
-        base_msg = str(last_infeasible.get("message") or "")
-        extra = (
-            " Sono state eseguite anche passate con tetti mensili aumentati in modo omogeneo per tutti, "
-            "giorni consecutivi ampliati e riposo dopo notte disattivato; le indisponibilità non sono state modificate."
-        )
-        out_inf = {**last_infeasible, "message": base_msg + extra}
-        al = list(out_inf.get("alerts") or [])
-        al.insert(
-            0,
-            {
-                "type": "INFEASIBLE_AFTER_RELAXATIONS",
-                "message": (
-                    "Nessun piano nemmeno dopo il rilassamento dei soli tetti/consecutivi e (nell’ultima passata) del riposo dopo notte; "
-                    "obblighi DEVE del periodo, co-presenza e regole tra giorni restano intatti. "
-                    "Rivedi vincoli in conflitto o ampli il periodo."
-                ),
-            },
-        )
-        out_inf["alerts"] = al
-        return out_inf
+        al = [
+            a
+            for a in (last_infeasible.get("alerts") or [])
+            if str(a.get("type") or "")
+            not in ("INFEASIBLE_AFTER_RELAXATIONS", "RELAXATION_APPLIED", "INFEASIBLE_HINT")
+        ]
+        if not al:
+            al = _pressure_alerts_for_problem(base) or list(last_infeasible.get("alerts") or [])
+        first = str((al[0] or {}).get("message") or last_infeasible.get("message") or "").strip()
+        return {
+            **last_infeasible,
+            "message": first
+            if first
+            else "Generazione impossibile anche dopo aver allentato tetti e riposi. Vedi i punti sotto.",
+            "alerts": al[:20],
+        }
     if last_unknown:
         return last_unknown
     return {

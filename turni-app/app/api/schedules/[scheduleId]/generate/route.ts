@@ -209,6 +209,12 @@ export async function POST(request: Request, { params }: Params) {
   if (result.kind === "error") {
     const http = result.status === "NO_SERVICE" ? 503 : result.status === "TIMEOUT" ? 504 : 422;
     const impossible = result.status === "INFEASIBLE" || result.status === "MODEL_INVALID";
+    const memberNameById = new Map(
+      members.map((m) => {
+        const n = `${m.user.firstName ?? ""} ${m.user.lastName ?? ""}`.trim();
+        return [m.id, n || m.user.email || "—"] as const;
+      }),
+    );
     const hints =
       impossible && http === 422
         ? buildInfeasibilityHints({
@@ -229,6 +235,12 @@ export async function POST(request: Request, { params }: Params) {
             monthlyUnavailable,
             monthlyRequired,
             coPresenceRules,
+            monthlyDetails: monthlyConstraintsRaw.map((c) => ({
+              memberId: c.memberId,
+              memberName: memberNameById.get(c.memberId) ?? c.memberId,
+              type: String(c.type),
+              value: c.value,
+            })),
           })
         : undefined;
     const solverAlerts =

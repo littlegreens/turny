@@ -1,35 +1,39 @@
 /**
- * Euristiche leggibili quando CP-SAT restituisce INFEASIBLE (nessun dettaglio dal solver).
+ * Suggerimenti concreti quando la generazione è INFEASIBLE.
+ * Preferisce «chi / giorno / cosa» alle frasi generiche.
  */
 
 export type InfeasibilityHints = {
   stats: {
-    /** Slot ancora da coprire (min staff − già assegnato per cella attiva). */
     slotsToCover: number;
     assignmentsAlreadyFixed: number;
     teamMembers: number;
-    /** Somma dei massimali turni/mese; null se almeno uno è illimitato. */
     sumContractMaxShifts: number | null;
-    /** Massimo minStaff tra i tipi turno (serve confronto con |team|). */
     maxMinStaffOnSingleSlot: number;
-    /** Vincoli mensili non disponibile (giorno o turno) su questo piano. */
     monthlyUnavailable: number;
-    /** Obblighi DEVE (giorno o turno) su questo piano. */
     monthlyRequired: number;
-    /** Regole co-presenza / esclusione (calendario + turno) nel payload. */
     coPresenceRules: number;
   };
+  /** Problemi azionabili: titolo corto + una riga operativa. */
   suggestions: Array<{ id: string; title: string; body: string }>;
 };
-
-function memberLabel(first: string | null, last: string | null, email: string | null): string {
-  const n = `${first ?? ""} ${last ?? ""}`.trim();
-  return n || email || "—";
-}
 
 function utcDow(dateStr: string): number {
   return new Date(`${dateStr}T00:00:00.000Z`).getUTCDay();
 }
+
+function fmtIt(dateStr: string): string {
+  const [y, m, d] = dateStr.split("-");
+  if (!y || !m || !d) return dateStr;
+  return `${d}/${m}/${y}`;
+}
+
+export type MonthlyConstraintHintInput = {
+  memberId: string;
+  memberName: string;
+  type: string;
+  value: unknown;
+};
 
 export function buildInfeasibilityHints(input: {
   dates: string[];
@@ -41,10 +45,11 @@ export function buildInfeasibilityHints(input: {
   }>;
   fixedAssignments: Array<{ date: string; shiftTypeId: string }>;
   monthlyConstraintsCount: number;
-  /** Dettaglio vincoli mensili (opzionale, default 0). */
   monthlyUnavailable?: number;
   monthlyRequired?: number;
   coPresenceRules?: number;
+  /** Dettaglio vincoli del periodo per elenco concreto. */
+  monthlyDetails?: MonthlyConstraintHintInput[];
 }): InfeasibilityHints {
   const monthlyUnavailable = input.monthlyUnavailable ?? 0;
   const monthlyRequired = input.monthlyRequired ?? 0;
@@ -81,34 +86,63 @@ export function buildInfeasibilityHints(input: {
     sumContractMaxShifts += m.contractShiftsMonth;
   }
 
+  const nameById = new Map(
+    input.members.map((m) => {
+      const n = `${m.user.firstName ?? ""} ${m.user.lastName ?? ""}`.trim();
+      return [m.id, n || m.user.email || "—"] as const;
+    }),
+  );
+
   const suggestions: InfeasibilityHints["suggestions"] = [];
+  const details = input.monthlyDetails ?? [];
 
-  suggestions.push({
-    id: "where-grid",
-    title: "Dove toccare indisponibilità e obblighi",
-    body:
-      "Sulla **griglia di questo turno**, clicca il **nome** di una persona: si apre la scheda con i pulsanti verde/rosso per ogni giorno e fascia. " +
-      "Quelle impostazioni valgono **solo per questo periodo**. Salva con «Salva» in fondo alla scheda. " +
-      "Per i vincoli generali (es. mai il lunedì) usa la scheda persona sull’organizzazione.",
-  });
-
-  if (monthlyRequired > 0) {
+  // Persone con tanti giorni interi non disponibili
+  const offByMember = new Map<string, number>();
+  for (const c of details) {
+    if (c.type !== "UNAVAILABLE_DATE") continue;
+    const date = (c.value as { date?: string } | null)?.date;
+    if (!date) continue;
+    offByMember.set(c.memberId, (offByMember.get(c.memberId) ?? 0) + 1);
+  }
+  const heavyOff = [...offByMember.entries()]
+    .filter(([, n]) => n >= Math.max(3, input.dates.length - 5))
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6);
+  for (const [mid, n] of heavyOff) {
+    const who = nameById.get(mid) ?? mid;
     suggestions.push({
-      id: "required-constraints",
-      title: "Obblighi DEVE sul periodo",
-      body: `Hai **${monthlyRequired}** vincoli di obbligo (intera giornata o turno preciso) su questo piano. ` +
-        "Se la stessa persona è anche segnata come non disponibile su quel giorno/turno — o se regole di co-presenza impediscono la combinazione — il piano diventa impossibile.",
+      id: `off-${mid}`,
+      title: `${who}: troppi giorni rossi`,
+      body: `${n} giorni interi non disponibili su ${input.dates.length}. Togli qualche rosso sulla scheda di questo mese se ti serve in servizio.`,
     });
   }
 
-  if (coPresenceRules > 0) {
-    suggestions.push({
-      id: "co-rules",
-      title: "Regole persone / ruolo",
-      body: `Ci sono **${coPresenceRules}** regole di co-presenza o esclusione (calendario o questo turno). ` +
-        "Sono trattate come **vincoli rigidi**: anche una sola combinazione vietata su molti giorni può bloccare tutta la generazione. " +
-        "Configurazione calendario → sezione regole.",
-    });
+  // Slot critici: pochi disponibili vs minStaff (solo stima sui UNAVAILABLE_DATE)
+  const unavailDate = new Map<string, Set<string>>();
+  for (const c of details) {
+    if (c.type !== "UNAVAILABLE_DATE") continue;
+    const date = (c.value as { date?: string } | null)?.date;
+    if (!date) continue;
+    if (!unavailDate.has(c.memberId)) unavailDate.set(c.memberId, new Set());
+    unavailDate.get(c.memberId)!.add(date);
+  }
+  let critSlots = 0;
+  for (const dateStr of input.dates) {
+    if (critSlots >= 8) break;
+    const dow = utcDow(dateStr);
+    for (const st of input.shiftTypes) {
+      if (!st.activeWeekdays.includes(dow)) continue;
+      const free = input.members.filter((m) => !unavailDate.get(m.id)?.has(dateStr)).length;
+      if (free < st.minStaff) {
+        suggestions.push({
+          id: `slot-${dateStr}-${st.id}`,
+          title: `${fmtIt(dateStr)} «${st.name}»: gente insufficiente`,
+          body: `Servono ${st.minStaff}, stimati disponibili ${free} (solo giorni interi off). Allenta i rossi o abbassa il minimo.`,
+        });
+        critSlots += 1;
+        if (critSlots >= 8) break;
+      }
+    }
   }
 
   if (teamMembers === 0) {
@@ -120,41 +154,37 @@ export function buildInfeasibilityHints(input: {
   } else if (maxMinStaffOnSingleSlot > teamMembers) {
     suggestions.push({
       id: "min-staff-exceeds-team",
-      title: "«Min staff» più alto del numero di persone",
-      body: `Almeno un tipo turno richiede ${maxMinStaffOnSingleSlot} persone contemporaneamente, ma nel team ci sono solo ${teamMembers} persone attive. Riduci il minimo richiesto o aggiungi persone.`,
+      title: "Minimo staff più alto del team",
+      body: `Una fascia chiede ${maxMinStaffOnSingleSlot} persone, ma nel team ce ne sono ${teamMembers}.`,
     });
   }
 
   if (sumContractMaxShifts != null && slotsToCover > 0 && sumContractMaxShifts < slotsToCover) {
     suggestions.push({
       id: "sum-caps",
-      title: "Massimali turni mensili (somma)",
-      body: `Per coprire i minimi mancanti servono almeno ${slotsToCover} assegnazioni nuove nel periodo, ma la somma dei massimali contrattuali mensili impostati sulle persone è ${sumContractMaxShifts}. Aumenta i massimali dove possibile, rimuovi un tetto su chi può fare di più, o riduci i requisiti di copertura.`,
+      title: "Massimali mensili troppo bassi",
+      body: `Servono circa ${slotsToCover} assegnazioni, somma tetti = ${sumContractMaxShifts}. Alza i tetti o riduci i minimi.`,
     });
   }
 
-  if (monthlyUnavailable > 0 || input.monthlyConstraintsCount > 0) {
+  if (suggestions.length === 0) {
     suggestions.push({
-      id: "monthly-unavail",
-      title: "Indisponibilità sul periodo",
+      id: "generic",
+      title: "Vincoli troppo stretti",
       body:
-        `Ci sono **${monthlyUnavailable}** vincoli di non disponibilità e **${monthlyRequired}** di obbligo su questo piano ` +
-        `(${input.monthlyConstraintsCount} voci totali nel mese). ` +
-        "Ridurli dalla scheda persona sulla griglia se sono troppo stretti.",
+        "Controlla sulla griglia i DEVE e i giorni rossi delle persone. " +
+        "I DEVE di questo mese vincono su ruoli e riposo-dopo-notte; restano bloccanti le sole indisponibilità e i conflitti tra DEVE della stessa persona.",
     });
   }
 
-  suggestions.push({
-    id: "shift-types",
-    title: "Tipi turno e giorni attivi",
-    body: "Verifica «min staff» e i giorni della settimana in cui ogni tipo è attivo: coperture troppo alte su troppi giorni aumentano molto il fabbisogno. Allinea anche «max staff» se usi vincoli di sovraffollamento.",
-  });
-
-  suggestions.push({
-    id: "rest-consecutive",
-    title: "Riposi, notti e giorni consecutivi",
-    body: "Se il problema non è solo «quanti» turni ma «come» combinarli, controlla regole calendario (riposo dopo notte), giorni consecutivi massimi e ore minime tra turni sulle singole persone: possono rendere impossibile un piano anche con abbastanza persone in teoria.",
-  });
+  // Nota utile se ci sono molti DEVE (non è un errore)
+  if (monthlyRequired > 0 && suggestions.length < 10) {
+    suggestions.push({
+      id: "deve-note",
+      title: `DEVE del periodo: ${monthlyRequired}`,
+      body: "I DEVE di questo mese sono eccezioni volute: battono composizione ruoli e riposo dopo notte. Non toglierli se sono intenzionali.",
+    });
+  }
 
   return {
     stats: {

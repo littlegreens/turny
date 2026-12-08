@@ -22,6 +22,12 @@ type Props = {
   calId: string;
 };
 
+const NOISE_TYPES = new Set([
+  "INFEASIBLE_AFTER_RELAXATIONS",
+  "RELAXATION_APPLIED",
+  "INFEASIBLE_HINT",
+]);
+
 export function InfeasibleGenerateModal({
   open,
   onClose,
@@ -34,6 +40,9 @@ export function InfeasibleGenerateModal({
   if (!open) return null;
 
   const calHref = `/${orgSlug}/${calId}`;
+  const concreteAlerts = solverAlerts.filter((a) => a.message && !NOISE_TYPES.has(a.type));
+  const fallbackAlerts = concreteAlerts.length > 0 ? concreteAlerts : solverAlerts.filter((a) => a.message);
+  const hintItems = hints?.suggestions ?? [];
 
   return (
     <>
@@ -47,114 +56,50 @@ export function InfeasibleGenerateModal({
               <button type="button" className="btn-close" aria-label="Chiudi" onClick={onClose} />
             </div>
             <div className="modal-body">
-              <div className="alert alert-warning mb-3" role="status">
-                <p className="mb-0 small">{message}</p>
-              </div>
-              <p className="small text-secondary mb-3">
-                Il motore non riesce a chiudere un piano senza violare almeno un vincolo <strong>obbligatorio</strong> nel modello
-                (coperture minime, DEVE, co-presenza, riposi tra turni, giorni consecutivi, ecc.).
-              </p>
+              <p className="small mb-3">{message}</p>
 
-              {solverAlerts.length > 0 ? (
-                <div className="mb-4">
-                  <h6 className="fw-semibold mb-2">Dettagli dal motore</h6>
-                  <ul className="list-unstyled mb-0 d-grid gap-2">
-                    {solverAlerts.map((a, i) => (
-                      <li key={`${a.type}-${i}`} className="small border rounded p-2 bg-white">
-                        <span className="text-secondary me-1">{a.type}:</span>
-                        {a.message ?? "—"}
+              {fallbackAlerts.length > 0 ? (
+                <div className="mb-3">
+                  <h6 className="fw-semibold mb-2">Cosa non torna</h6>
+                  <ol className="small mb-0 ps-3">
+                    {fallbackAlerts.map((a, i) => (
+                      <li key={`${a.type}-${i}`} className="mb-2">
+                        {a.message}
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              ) : null}
+
+              {hintItems.length > 0 && fallbackAlerts.length === 0 ? (
+                <div className="mb-3">
+                  <h6 className="fw-semibold mb-2">Cosa controllare</h6>
+                  <ul className="list-unstyled mb-0">
+                    {hintItems.map((s) => (
+                      <li key={s.id} className="mb-2 small">
+                        <span className="fw-semibold">{s.title}.</span> {s.body}
                       </li>
                     ))}
                   </ul>
                 </div>
               ) : null}
 
-              {hints ? (
-                <>
-                  <h6 className="fw-semibold mb-2">Numeri utili (stima)</h6>
-                  <div className="row g-2 mb-4 small">
-                    <div className="col-6 col-md-4">
-                      <div className="border rounded p-2 h-100 bg-light">
-                        <div className="text-secondary">Slot da coprire (nuovi)</div>
-                        <div className="fw-bold">{hints.stats.slotsToCover}</div>
-                      </div>
-                    </div>
-                    <div className="col-6 col-md-4">
-                      <div className="border rounded p-2 h-100 bg-light">
-                        <div className="text-secondary">Già assegnati (fissi)</div>
-                        <div className="fw-bold">{hints.stats.assignmentsAlreadyFixed}</div>
-                      </div>
-                    </div>
-                    <div className="col-6 col-md-4">
-                      <div className="border rounded p-2 h-100 bg-light">
-                        <div className="text-secondary">Persone team</div>
-                        <div className="fw-bold">{hints.stats.teamMembers}</div>
-                      </div>
-                    </div>
-                    <div className="col-6 col-md-4">
-                      <div className="border rounded p-2 h-100 bg-light">
-                        <div className="text-secondary">Somma max turni/mese</div>
-                        <div className="fw-bold">{hints.stats.sumContractMaxShifts ?? "—"}</div>
-                      </div>
-                    </div>
-                    <div className="col-6 col-md-4">
-                      <div className="border rounded p-2 h-100 bg-light">
-                        <div className="text-secondary">Max «min staff» su uno slot</div>
-                        <div className="fw-bold">{hints.stats.maxMinStaffOnSingleSlot}</div>
-                      </div>
-                    </div>
-                    <div className="col-6 col-md-4">
-                      <div className="border rounded p-2 h-100 bg-light">
-                        <div className="text-secondary">Non disp. (periodo)</div>
-                        <div className="fw-bold">{hints.stats.monthlyUnavailable}</div>
-                      </div>
-                    </div>
-                    <div className="col-6 col-md-4">
-                      <div className="border rounded p-2 h-100 bg-light">
-                        <div className="text-secondary">Obblighi DEVE (periodo)</div>
-                        <div className="fw-bold">{hints.stats.monthlyRequired}</div>
-                      </div>
-                    </div>
-                    <div className="col-6 col-md-4">
-                      <div className="border rounded p-2 h-100 bg-light">
-                        <div className="text-secondary">Regole co-presenza</div>
-                        <div className="fw-bold">{hints.stats.coPresenceRules}</div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <h6 className="fw-semibold mb-2">Cosa provare</h6>
-                  <ul className="list-unstyled mb-0">
-                    {hints.suggestions.map((s) => (
-                      <li key={s.id} className="mb-3 pb-3 border-bottom border-light">
-                        <div className="fw-semibold small">{s.title}</div>
-                        <p className="small text-secondary mb-0">{s.body}</p>
+              {hintItems.length > 0 && fallbackAlerts.length > 0 ? (
+                <details className="mb-3">
+                  <summary className="small text-secondary">Altri punti dalla griglia</summary>
+                  <ul className="list-unstyled mb-0 mt-2">
+                    {hintItems.slice(0, 8).map((s) => (
+                      <li key={s.id} className="mb-2 small">
+                        <span className="fw-semibold">{s.title}.</span> {s.body}
                       </li>
                     ))}
                   </ul>
+                </details>
+              ) : null}
 
-                  <div className="card bg-light border-0 mt-3">
-                    <div className="card-body py-3 small">
-                      <div className="fw-semibold mb-1">Massimali e turni oltre contratto</div>
-                      <p className="mb-0 text-secondary">
-                        Quando una generazione <strong>riesce</strong> ma qualcuno supera il massimale mensile indicato in scheda,
-                        il piano viene comunque salvato e il <strong>report / avvisi</strong> del turno lo segnalano: il
-                        responsabile decide se accettare o correggere a mano. In caso di generazione impossibile, aumentare il
-                        tetto sulla scheda persona (o alleggerire vincoli) è spesso la leva giusta.
-                      </p>
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <p className="small text-secondary mb-0">
-                  Controlla coperture minime, indisponibilità del periodo, massimali contrattuali e regole di riposo sul calendario
-                  e sulle singole persone.
-                </p>
-              )}
-
-              <div className="mt-3">
+              <div className="mt-2">
                 <Link href={calHref} className="btn btn-sm btn-success" onClick={onClose}>
-                  Apri il calendario (persone, tipi turno, regole)
+                  Apri il calendario
                 </Link>
               </div>
             </div>
