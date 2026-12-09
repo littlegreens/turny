@@ -3,7 +3,7 @@
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { flushSync } from "react-dom";
-import { Fragment, type DragEvent, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { Fragment, type DragEvent, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { ConfirmModal } from "@/components/confirm-modal";
 import { useBeforeUnloadWhen } from "@/hooks/use-unsaved-prompt";
 import { ColorPalettePicker } from "@/components/color-palette-picker";
@@ -288,6 +288,59 @@ function weekdayLabel(weekday: number): string {
 function formatDateIt(isoDate: string) {
   const d = new Date(`${isoDate}T00:00:00.000Z`);
   return new Intl.DateTimeFormat("it-IT").format(d);
+}
+
+/** Evidenzia in bold il nome regola: «Nome viola regola Regola X». */
+function renderIssueProblem(text: string) {
+  const m = text.match(/^(.+?)\s+viola regola\s+(.+)$/i);
+  if (m) {
+    return (
+      <>
+        {m[1]} viola regola <strong>{m[2]}</strong>
+      </>
+    );
+  }
+  return text;
+}
+
+function SectionHeader(props: {
+  title: string;
+  subtitle: string;
+  open: boolean;
+  onToggle: () => void;
+  titleClassName?: string;
+  badge?: ReactNode;
+}) {
+  const { title, subtitle, open, onToggle, titleClassName, badge } = props;
+  return (
+    <button
+      type="button"
+      className="btn p-0 border-0 bg-transparent shadow-none w-100 text-start d-flex align-items-start justify-content-between gap-2"
+      onClick={onToggle}
+      aria-expanded={open}
+    >
+      <div className="min-w-0 pe-2">
+        <div className={`h5 mb-0 d-inline-flex align-items-center gap-2 flex-wrap ${titleClassName ?? "text-body"}`}>
+          {title}
+          {badge}
+        </div>
+        <div className="small text-secondary mt-1 mb-0">{subtitle}</div>
+      </div>
+      <span
+        className="text-secondary flex-shrink-0"
+        style={{
+          fontSize: 22,
+          lineHeight: 1,
+          marginTop: 2,
+          transition: "transform 0.15s ease",
+          transform: open ? "rotate(90deg)" : "rotate(0deg)",
+        }}
+        aria-hidden
+      >
+        ›
+      </span>
+    </button>
+  );
 }
 
 function effectiveMaxShiftsMonthMember(m: MemberOpt | undefined, vacationOverride?: number): number | null {
@@ -2942,254 +2995,239 @@ export function ScheduleGridPanel({
       )}
       </section>
 
-      <section id="report-persone" className="card mt-3">
-        <div className="card-body py-3">
-          <button
-            type="button"
-            className="btn btn-link text-decoration-none text-body p-0 w-100 text-start d-flex align-items-center justify-content-between gap-2"
-            onClick={() => setSectionOpen((p) => ({ ...p, persone: !p.persone }))}
-            aria-expanded={sectionOpen.persone}
-          >
-            <span className="h5 mb-0">Report persone</span>
-            <span className="small text-secondary">{sectionOpen.persone ? "Nascondi" : "Apri"}</span>
-          </button>
-          {sectionOpen.persone ? (
-            <div className="mt-3">
-              <div className="table-responsive border rounded-3">
-                <table className="table table-hover align-middle mb-0">
-                  <thead className="table-light">
-                    <tr>
-                      <th scope="col" className="ps-3 py-2 border-0 text-secondary text-uppercase small fw-semibold">
-                        Persona
-                      </th>
-                      <th scope="col" className="text-end py-2 border-0 text-secondary text-uppercase small fw-semibold">
-                        Turni
-                      </th>
-                      <th scope="col" className="text-end py-2 border-0 text-secondary text-uppercase small fw-semibold">
-                        Notti
-                      </th>
-                      <th scope="col" className="text-end py-2 border-0 text-secondary text-uppercase small fw-semibold">
-                        Sabati
-                      </th>
-                      <th scope="col" className="text-end py-2 border-0 text-secondary text-uppercase small fw-semibold">
-                        Festivi
-                      </th>
-                      <th scope="col" className="text-end py-2 border-0 text-secondary text-uppercase small fw-semibold">
-                        Ore
-                      </th>
-                      <th scope="col" className="text-end pe-3 py-2 border-0 text-secondary text-uppercase small fw-semibold">
-                        Gg liberi
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {riepilogoAllPeople.map((r) => {
-                      const rowBg = r.rowColor ? `${r.rowColor}14` : undefined;
-                      return (
-                        <tr key={r.id} style={{ backgroundColor: rowBg }}>
-                          <td className="ps-3 py-2">
-                            <div className="d-flex align-items-center gap-2 flex-wrap">
-                              {r.isExtra ? (
-                                <span className="badge rounded-pill text-bg-secondary flex-shrink-0" style={{ fontSize: 10 }}>
-                                  Extra
-                                </span>
-                              ) : null}
-                              <span className="fw-semibold" style={r.rowColor ? { color: r.rowColor } : undefined}>
-                                {r.label}
+      <div className="mt-3">
+      <section id="report-persone" className="border-bottom py-2">
+        <SectionHeader
+          title="Persone"
+          subtitle="Tabella riepilogativa per persona"
+          open={sectionOpen.persone}
+          onToggle={() => setSectionOpen((p) => ({ ...p, persone: !p.persone }))}
+        />
+        {sectionOpen.persone ? (
+          <div className="pt-2 pb-2">
+            <div className="table-responsive">
+              <table className="table table-hover align-middle mb-0">
+                <thead className="table-light">
+                  <tr>
+                    <th scope="col" className="ps-2 py-2 border-0 text-secondary text-uppercase small fw-semibold">
+                      Persona
+                    </th>
+                    <th scope="col" className="text-end py-2 border-0 text-secondary text-uppercase small fw-semibold">
+                      Turni
+                    </th>
+                    <th scope="col" className="text-end py-2 border-0 text-secondary text-uppercase small fw-semibold">
+                      Notti
+                    </th>
+                    <th scope="col" className="text-end py-2 border-0 text-secondary text-uppercase small fw-semibold">
+                      Sabati
+                    </th>
+                    <th scope="col" className="text-end py-2 border-0 text-secondary text-uppercase small fw-semibold">
+                      Festivi
+                    </th>
+                    <th scope="col" className="text-end py-2 border-0 text-secondary text-uppercase small fw-semibold">
+                      Ore
+                    </th>
+                    <th scope="col" className="text-end pe-2 py-2 border-0 text-secondary text-uppercase small fw-semibold">
+                      Gg liberi
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {riepilogoAllPeople.map((r) => {
+                    const rowBg = r.rowColor ? `${r.rowColor}14` : undefined;
+                    return (
+                      <tr key={r.id} style={{ backgroundColor: rowBg }}>
+                        <td className="ps-2 py-2">
+                          <div className="d-flex align-items-center gap-2 flex-wrap">
+                            {r.isExtra ? (
+                              <span className="badge rounded-pill text-bg-secondary flex-shrink-0" style={{ fontSize: 10 }}>
+                                Extra
                               </span>
-                            </div>
-                            {r.professionalRole ? (
-                              <div className="small text-secondary mt-1">{r.professionalRole}</div>
                             ) : null}
-                          </td>
-                          <td className="text-end">{r.shiftCount}</td>
-                          <td className="text-end text-secondary">{r.nightCount > 0 ? r.nightCount : "—"}</td>
-                          <td className="text-end text-secondary">{r.satCount > 0 ? r.satCount : "—"}</td>
-                          <td className="text-end text-secondary">{r.festiveCount > 0 ? r.festiveCount : "—"}</td>
-                          <td className="text-end fw-semibold">{r.hoursTotal}</td>
-                          <td className="text-end pe-3">{r.freeDays}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                            <span className="fw-semibold" style={r.rowColor ? { color: r.rowColor } : undefined}>
+                              {r.label}
+                            </span>
+                          </div>
+                          {r.professionalRole ? (
+                            <div className="small text-secondary mt-1">{r.professionalRole}</div>
+                          ) : null}
+                        </td>
+                        <td className="text-end">{r.shiftCount}</td>
+                        <td className="text-end text-secondary">{r.nightCount > 0 ? r.nightCount : "—"}</td>
+                        <td className="text-end text-secondary">{r.satCount > 0 ? r.satCount : "—"}</td>
+                        <td className="text-end text-secondary">{r.festiveCount > 0 ? r.festiveCount : "—"}</td>
+                        <td className="text-end fw-semibold">{r.hoursTotal}</td>
+                        <td className="text-end pe-2">{r.freeDays}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            {solverContractAlerts.length > 0 ? (
+              <div className="mt-2">
+                <ScheduleSolverRelaxationsReport alerts={solverContractAlerts} />
               </div>
-              {solverContractAlerts.length > 0 ? (
-                <div className="mt-3">
-                  <ScheduleSolverRelaxationsReport alerts={solverContractAlerts} />
+            ) : null}
+          </div>
+        ) : null}
+      </section>
+
+      <section id="errori" className="border-bottom py-2">
+        <SectionHeader
+          title="Errori"
+          subtitle="Elenco degli alert presenti sulla griglia"
+          open={sectionOpen.errori}
+          onToggle={() => setSectionOpen((p) => ({ ...p, errori: !p.errori }))}
+          titleClassName={unifiedGridIssues.problemCount > 0 ? "text-danger" : "text-body"}
+          badge={
+            unifiedGridIssues.problemCount > 0 ? (
+              <span className="badge text-bg-danger">{unifiedGridIssues.problemCount}</span>
+            ) : null
+          }
+        />
+        {sectionOpen.errori ? (
+          <div className="pt-2 pb-2">
+            {!showGridControls ? (
+              <p className="text-secondary small mb-0">
+                Genera i turni (con almeno un&apos;assegnazione) per vedere gli errori di copertura.
+              </p>
+            ) : unifiedGridIssues.days.length === 0 ? (
+              <p className="text-secondary small mb-0">Nessun errore.</p>
+            ) : (
+              <div className="small" style={{ maxHeight: 420, overflowY: "auto" }}>
+                {unifiedGridIssues.days.map((day) => (
+                  <p key={day.dateStr} className="mb-2">
+                    {day.shifts.map((sh, i) => (
+                      <Fragment key={sh.cellKey}>
+                        {i > 0 ? " | " : null}
+                        <strong>{i === 0 ? `${day.dateLabel} ${sh.shiftName}` : sh.shiftName}</strong>{" "}
+                        {sh.problems.map((prob, pi) => (
+                          <Fragment key={`${sh.cellKey}-p-${pi}`}>
+                            {pi > 0 ? " | " : null}
+                            {renderIssueProblem(prob)}
+                          </Fragment>
+                        ))}
+                      </Fragment>
+                    ))}
+                  </p>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : null}
+      </section>
+
+      <section id="festivi" className="border-bottom py-2">
+        <SectionHeader
+          title="Festivi e eccezioni"
+          subtitle="Override festivi di questo periodo"
+          open={sectionOpen.festivi}
+          onToggle={() => setSectionOpen((p) => ({ ...p, festivi: !p.festivi }))}
+        />
+        {sectionOpen.festivi ? (
+          <div className="pt-2 pb-2">
+            <ScheduleHolidayOverridesPanel
+              scheduleId={scheduleId}
+              canEdit={canEditRules}
+              initialScheduleRules={scheduleRules}
+              shiftTypes={shiftTypes.map((st) => ({
+                id: st.id,
+                name: st.name,
+                activeWeekdays: st.activeWeekdays,
+              }))}
+            />
+          </div>
+        ) : null}
+      </section>
+
+      <section id="regole" className="border-bottom py-2">
+        <SectionHeader
+          title="Regole"
+          subtitle="Co-presenza tra persone e compromessi del motore"
+          open={sectionOpen.regole}
+          onToggle={() => setSectionOpen((p) => ({ ...p, regole: !p.regole }))}
+        />
+        {sectionOpen.regole ? (
+          <div className="pt-2 pb-2">
+            {!canEditRules ? (
+              <p className="small text-warning mb-2">Modifica consentita solo quando il turno è in bozza.</p>
+            ) : null}
+
+            {rulesDraft.length === 0 ? (
+              <>
+                <div className="border rounded-3 p-3">
+                  <p className="small text-secondary mb-0">Non ci sono regole.</p>
                 </div>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-      </section>
-
-      <section id="errori" className="card mt-3">
-        <div className="card-body py-3">
-          <button
-            type="button"
-            className="btn btn-link text-decoration-none p-0 w-100 text-start d-flex align-items-center justify-content-between gap-2"
-            style={{ color: unifiedGridIssues.problemCount > 0 ? "#b42318" : undefined }}
-            onClick={() => setSectionOpen((p) => ({ ...p, errori: !p.errori }))}
-            aria-expanded={sectionOpen.errori}
-          >
-            <span className="h5 mb-0 d-inline-flex align-items-center gap-2">
-              Errori
-              {unifiedGridIssues.problemCount > 0 ? (
-                <span className="badge text-bg-danger">{unifiedGridIssues.problemCount}</span>
-              ) : null}
-            </span>
-            <span className="small text-secondary">{sectionOpen.errori ? "Nascondi" : "Apri"}</span>
-          </button>
-          {sectionOpen.errori ? (
-            <div className="mt-3">
-              {!showGridControls ? (
-                <p className="text-secondary small mb-0">
-                  Genera i turni (con almeno un&apos;assegnazione) per vedere gli errori di copertura.
-                </p>
-              ) : unifiedGridIssues.days.length === 0 ? (
-                <p className="text-secondary small mb-0">Nessun errore.</p>
-              ) : (
-                <div className="small" style={{ maxHeight: 420, overflowY: "auto" }}>
-                  {unifiedGridIssues.days.map((day) => (
-                    <p key={day.dateStr} className="mb-2">
-                      {day.shifts.map((sh, i) => (
-                        <Fragment key={sh.cellKey}>
-                          {i > 0 ? " | " : null}
-                          <strong>{i === 0 ? `${day.dateLabel} ${sh.shiftName}` : sh.shiftName}</strong>{" "}
-                          {sh.problems.join(" | ")}
-                        </Fragment>
-                      ))}
-                    </p>
-                  ))}
+                <div className="mt-2">
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-success"
+                    onClick={() => openRuleModal(null)}
+                    disabled={!canEditRules || loadingKey !== null}
+                  >
+                    Aggiungi regola
+                  </button>
                 </div>
-              )}
-            </div>
-          ) : null}
-        </div>
-      </section>
-
-      <section id="festivi" className="card mt-3">
-        <div className="card-body py-3">
-          <button
-            type="button"
-            className="btn btn-link text-decoration-none text-body p-0 w-100 text-start d-flex align-items-center justify-content-between gap-2"
-            onClick={() => setSectionOpen((p) => ({ ...p, festivi: !p.festivi }))}
-            aria-expanded={sectionOpen.festivi}
-          >
-            <span className="h5 mb-0">Festivi e eccezioni</span>
-            <span className="small text-secondary">{sectionOpen.festivi ? "Nascondi" : "Apri"}</span>
-          </button>
-          {sectionOpen.festivi ? (
-            <div className="mt-3">
-              <p className="small text-secondary mb-3">Override relativi a questo turno (non al calendario).</p>
-              <ScheduleHolidayOverridesPanel
-                scheduleId={scheduleId}
-                canEdit={canEditRules}
-                initialScheduleRules={scheduleRules}
-                shiftTypes={shiftTypes.map((st) => ({
-                  id: st.id,
-                  name: st.name,
-                  activeWeekdays: st.activeWeekdays,
-                }))}
-              />
-            </div>
-          ) : null}
-        </div>
-      </section>
-
-      <section id="regole" className="card mt-3">
-        <div className="card-body py-3">
-          <button
-            type="button"
-            className="btn btn-link text-decoration-none text-body p-0 w-100 text-start d-flex align-items-center justify-content-between gap-2"
-            onClick={() => setSectionOpen((p) => ({ ...p, regole: !p.regole }))}
-            aria-expanded={sectionOpen.regole}
-          >
-            <span className="h5 mb-0">Regole</span>
-            <span className="small text-secondary">{sectionOpen.regole ? "Nascondi" : "Apri"}</span>
-          </button>
-          {sectionOpen.regole ? (
-            <div className="mt-3">
-              <p className="small text-secondary mb-2">Regole di co-presenza o esclusione tra persone.</p>
-              {!canEditRules ? (
-                <p className="small text-warning mb-2">Modifica consentita solo quando il turno è in bozza.</p>
-              ) : null}
-
-              {rulesDraft.length === 0 ? (
-                <>
-                  <div className="border rounded-3 p-3">
-                    <p className="small text-secondary mb-0">Non ci sono regole.</p>
-                  </div>
-                  <div className="mt-3">
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-success"
-                      onClick={() => openRuleModal(null)}
-                      disabled={!canEditRules || loadingKey !== null}
-                    >
-                      Aggiungi regola
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <div className="d-grid gap-2">
-                  {rulesDraft.map((r) => (
-                    <div
-                      key={r.id}
-                      className="border rounded-3 p-3 d-flex justify-content-between align-items-start gap-3 flex-wrap"
-                    >
-                      <div style={{ minWidth: 260, flex: 1 }}>
-                        <div className="fw-semibold">{r.name}</div>
-                        <div className="small text-secondary">
-                          {r.kind === "ALWAYS_WITH" ? "Deve stare con" : "Non deve stare con"} ·{" "}
-                          {r.dates && r.dates.length
-                            ? `${r.dates.length} giorni selezionati`
-                            : "Sempre (tutto il periodo)"}
-                        </div>
-                      </div>
-                      <div className="d-flex gap-2">
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-outline-secondary"
-                          onClick={() => openRuleModal(r.id)}
-                          disabled={loadingKey !== null || !canEditRules}
-                        >
-                          Modifica
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-danger turny-btn-action"
-                          onClick={() => setDeleteRuleTargetId(r.id)}
-                          disabled={loadingKey !== null || !canEditRules}
-                        >
-                          Elimina
-                        </button>
+              </>
+            ) : (
+              <div className="d-grid gap-2">
+                {rulesDraft.map((r) => (
+                  <div
+                    key={r.id}
+                    className="border rounded-3 p-3 d-flex justify-content-between align-items-start gap-3 flex-wrap"
+                  >
+                    <div style={{ minWidth: 260, flex: 1 }}>
+                      <div className="fw-semibold">{r.name}</div>
+                      <div className="small text-secondary">
+                        {r.kind === "ALWAYS_WITH" ? "Deve stare con" : "Non deve stare con"} ·{" "}
+                        {r.dates && r.dates.length
+                          ? `${r.dates.length} giorni selezionati`
+                          : "Sempre (tutto il periodo)"}
                       </div>
                     </div>
-                  ))}
-                  <div className="d-flex justify-content-end mt-1">
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-success"
-                      onClick={() => openRuleModal(null)}
-                      disabled={!canEditRules || loadingKey !== null}
-                    >
-                      Aggiungi regola
-                    </button>
+                    <div className="d-flex gap-2">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-outline-secondary"
+                        onClick={() => openRuleModal(r.id)}
+                        disabled={loadingKey !== null || !canEditRules}
+                      >
+                        Modifica
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger turny-btn-action"
+                        onClick={() => setDeleteRuleTargetId(r.id)}
+                        disabled={loadingKey !== null || !canEditRules}
+                      >
+                        Elimina
+                      </button>
+                    </div>
                   </div>
+                ))}
+                <div className="d-flex justify-content-end mt-1">
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-success"
+                    onClick={() => openRuleModal(null)}
+                    disabled={!canEditRules || loadingKey !== null}
+                  >
+                    Aggiungi regola
+                  </button>
                 </div>
-              )}
+              </div>
+            )}
 
-              {solverRuleAlerts.length > 0 ? (
-                <div className="mt-3">
-                  <ScheduleSolverRelaxationsReport alerts={solverRuleAlerts} />
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
+            {solverRuleAlerts.length > 0 ? (
+              <div className="mt-2">
+                <ScheduleSolverRelaxationsReport alerts={solverRuleAlerts} />
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </section>
+      </div>
 
       {ruleModalOpen ? (
         <>

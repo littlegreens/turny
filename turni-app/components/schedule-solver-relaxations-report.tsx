@@ -2,6 +2,7 @@ import Link from "next/link";
 import {
   formatIsoDateIt,
   isSolverRelaxationAlert,
+  shortenSolverAlertMessage,
   solverRelaxationShortTitle,
 } from "@/lib/solver-relaxations-report";
 
@@ -42,74 +43,42 @@ export function ScheduleSolverRelaxationsReport({ alerts, showEmptyHint, monthRe
         <div className="d-flex flex-column gap-3">
           {list.map((a, i) => {
             const type = String(a.type ?? "");
-            const msg = typeof a.message === "string" ? a.message : "";
+            const rawMsg = typeof a.message === "string" ? a.message : "";
             const title = solverRelaxationShortTitle(type);
-
             const chi = typeof a.memberLabel === "string" ? a.memberLabel : null;
-            const da = typeof a.fromDate === "string" ? a.fromDate : null;
-            const aAl = typeof a.toDate === "string" ? a.toDate : null;
             const nomeRegola = typeof a.ruleName === "string" ? a.ruleName : null;
             const shiftNm = typeof a.shiftTypeName === "string" ? a.shiftTypeName : null;
             const giornoSlot = typeof a.date === "string" ? a.date : null;
             const ruleLbl = typeof a.ruleLabel === "string" ? a.ruleLabel : null;
+            const msg =
+              type === "DOW_RULE_RELAXED"
+                ? shortenSolverAlertMessage(rawMsg, chi, nomeRegola)
+                : rawMsg;
 
             return (
               <div key={`${type}-${i}`} className="border rounded p-3 bg-body-secondary bg-opacity-25">
-                <div className="fw-semibold small text-warning-emphasis mb-2">{title}</div>
-                {type === "DOW_RULE_RELAXED" && (chi || da || aAl || nomeRegola) ? (
-                  <dl className="row small mb-2 mb-md-0">
-                    {chi ? (
-                      <>
-                        <dt className="col-sm-3 text-secondary">Chi</dt>
-                        <dd className="col-sm-9 mb-1">{chi}</dd>
-                      </>
+                <div className="fw-semibold small text-warning-emphasis mb-1">{title}</div>
+                {type === "DOW_RULE_RELAXED" ? (
+                  <p className="small mb-0 text-body">
+                    {chi ? <>{chi} viola regola </> : null}
+                    {nomeRegola ? <strong>{nomeRegola}</strong> : msg}
+                    {!chi && !nomeRegola ? msg : null}
+                  </p>
+                ) : (
+                  <>
+                    {(type === "ALWAYS_WITH_RELAXED" ||
+                      type === "NEVER_WITH_RELAXED" ||
+                      type === "COVERAGE_SHORTFALL") &&
+                    (giornoSlot || shiftNm || ruleLbl) ? (
+                      <p className="small text-secondary mb-1">
+                        {[giornoSlot ? formatIsoDateIt(giornoSlot) : null, shiftNm, ruleLbl]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
                     ) : null}
-                    {da ? (
-                      <>
-                        <dt className="col-sm-3 text-secondary">Primo giorno</dt>
-                        <dd className="col-sm-9 mb-1">{formatIsoDateIt(da)}</dd>
-                      </>
-                    ) : null}
-                    {aAl ? (
-                      <>
-                        <dt className="col-sm-3 text-secondary">Giorno collegato</dt>
-                        <dd className="col-sm-9 mb-1">{formatIsoDateIt(aAl)}</dd>
-                      </>
-                    ) : null}
-                    {nomeRegola ? (
-                      <>
-                        <dt className="col-sm-3 text-secondary">Nome regola in calendario</dt>
-                        <dd className="col-sm-9 mb-0">{nomeRegola}</dd>
-                      </>
-                    ) : null}
-                  </dl>
-                ) : null}
-                {(type === "ALWAYS_WITH_RELAXED" ||
-                  type === "NEVER_WITH_RELAXED" ||
-                  type === "COVERAGE_SHORTFALL") &&
-                (giornoSlot || shiftNm || ruleLbl) ? (
-                  <dl className="row small mb-2 mb-md-0">
-                    {giornoSlot ? (
-                      <>
-                        <dt className="col-sm-3 text-secondary">Giorno</dt>
-                        <dd className="col-sm-9 mb-1">{formatIsoDateIt(giornoSlot)}</dd>
-                      </>
-                    ) : null}
-                    {shiftNm ? (
-                      <>
-                        <dt className="col-sm-3 text-secondary">Fascia turno</dt>
-                        <dd className="col-sm-9 mb-1">{shiftNm}</dd>
-                      </>
-                    ) : null}
-                    {ruleLbl ? (
-                      <>
-                        <dt className="col-sm-3 text-secondary">Regola co-presenza</dt>
-                        <dd className="col-sm-9 mb-0">{ruleLbl}</dd>
-                      </>
-                    ) : null}
-                  </dl>
-                ) : null}
-                <p className="small mb-0 text-body">{msg}</p>
+                    <p className="small mb-0 text-body">{msg}</p>
+                  </>
+                )}
               </div>
             );
           })}

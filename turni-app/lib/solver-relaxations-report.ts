@@ -143,6 +143,18 @@ export function formatIsoDateIt(iso: string): string {
   }
 }
 
+/** Accorcia messaggi lunghi già salvati (vecchie generazioni). */
+export function shortenSolverAlertMessage(raw: string, memberLabel?: string | null, ruleName?: string | null): string {
+  const name = (memberLabel ?? "").trim();
+  const rule = (ruleName ?? "").trim();
+  if (name && rule) return `${name} viola regola ${rule}`;
+  const m = raw.match(/Persona coinvolta:\s*([^.]+)\.\s*«([^»]+)»/i);
+  if (m) return `${m[1].trim()} viola regola ${m[2].trim()}`;
+  const m2 = raw.match(/^(.+?) viola regola (.+)$/i);
+  if (m2) return `${m2[1].trim()} viola regola ${m2[2].trim()}`;
+  return raw.length > 120 ? `${raw.slice(0, 117)}…` : raw;
+}
+
 /**
  * Messaggio concreto per chip persona×data (niente «avviso motore» generico).
  * Null se non c’è un testo utile → non mostrare il !.
@@ -160,15 +172,21 @@ export function solverPersonDateHint(
     const a = raw as Record<string, unknown>;
     if (String(a.memberId ?? "") !== memberId) continue;
     const t = String(a.type ?? "");
-    const msg = typeof a.message === "string" ? a.message.trim() : "";
     const matchesDate =
       (t === "DOW_RULE_RELAXED" && (a.fromDate === dateStr || a.toDate === dateStr)) ||
       ((t === "REQ_DATE_MISS" || t === "REQ_SHIFT_MISS") && a.date === dateStr);
     if (!matchesDate) continue;
-    if (msg) return msg.length > 140 ? `${msg.slice(0, 137)}…` : msg;
-    if (t === "DOW_RULE_RELAXED") return `${name} regola calendario ammorbidita`;
+    if (t === "DOW_RULE_RELAXED") {
+      const rule =
+        typeof a.ruleName === "string" && a.ruleName.trim()
+          ? a.ruleName.trim()
+          : "calendario";
+      return `${name} viola regola ${rule}`;
+    }
     if (t === "REQ_DATE_MISS") return `${name} obbligo giorno non nel piano`;
     if (t === "REQ_SHIFT_MISS") return `${name} obbligo turno non nel piano`;
+    const msg = typeof a.message === "string" ? a.message.trim() : "";
+    if (msg) return shortenSolverAlertMessage(msg, name, typeof a.ruleName === "string" ? a.ruleName : null);
   }
   return null;
 }

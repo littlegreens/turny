@@ -30,30 +30,13 @@ def _fmt_date_it(date_str: str) -> str:
 
 
 def _dow_relaxed_plain_message(meta: dict[str, Any]) -> str:
-    """Testo per responsabili non tecnici (report / UI)."""
-    kind = str(meta.get("ruleKind", ""))
-    lbl = str(meta.get("memberLabel", "?"))
-    fd = _fmt_date_it(str(meta.get("fromDate", "")))
-    td = _fmt_date_it(str(meta.get("toDate", "")))
-    rname = meta.get("ruleName")
-    rbit = f"«{rname}»" if rname else "una regola del calendario sui giorni della settimana"
-    if kind == "DAY_IMPLIES_DAY":
-        return (
-            f"Persona coinvolta: {lbl}. {rbit} collega il giorno {fd} al giorno {td}: in sintesi, se si lavora "
-            f"in modo coerente il primo giorno, il calendario si aspetta anche un impegno il secondo. "
-            f"Per chiudere il piano il motore ha dovuto accettare un’eccezione su questo legame in un caso concreto: "
-            f"conviene rivedere a mano i turni di {lbl} intorno al {fd} e al {td}."
-        )
-    if kind == "DAY_EXCLUDES_DAY":
-        return (
-            f"Persona coinvolta: {lbl}. {rbit} dice di non lavorare sia il {fd} sia il {td}. "
-            f"Per completare le assegnazioni il sistema ha dovuto applicare un’eccezione. "
-            f"Controlla visivamente quelle due date per {lbl}."
-        )
-    return (
-        f"Persona: {lbl}. Regola tra giorni ({kind}), date {fd} e {td}. "
-        f"Il motore ha applicato un’eccezione: verifica a mano."
-    )
+    """Testo corto per report / UI: «Nome viola regola NomeRegola»."""
+    lbl = str(meta.get("memberLabel", "?")).strip() or "?"
+    rname = str(meta.get("ruleName") or "").strip()
+    if not rname:
+        kind = str(meta.get("ruleKind", ""))
+        rname = "Sabato + domenica" if "DAY" in kind else "calendario"
+    return f"{lbl} viola regola {rname}"
 
 
 def js_utcdow_from_iso(date_str: str) -> int:
