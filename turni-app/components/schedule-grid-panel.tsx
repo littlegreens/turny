@@ -2986,7 +2986,7 @@ export function ScheduleGridPanel({
       </section>
 
       <div className="mt-5">
-      <section id="report-persone" className="border-bottom py-3">
+      <section id="report-persone" className="border-bottom py-4">
         <SectionHeader
           title="Persone"
           subtitle="Tabella riepilogativa per persona"
@@ -3063,7 +3063,7 @@ export function ScheduleGridPanel({
         ) : null}
       </section>
 
-      <section id="errori" className="border-bottom py-3 mt-2">
+      <section id="errori" className="border-bottom py-4">
         <SectionHeader
           title="Errori"
           subtitle="Elenco degli alert presenti sulla griglia"
@@ -3108,7 +3108,7 @@ export function ScheduleGridPanel({
         ) : null}
       </section>
 
-      <section id="festivi" className="border-bottom py-3 mt-2">
+      <section id="festivi" className="border-bottom py-4">
         <SectionHeader
           title="Festivi e eccezioni"
           subtitle="Override festivi di questo periodo"
@@ -3131,7 +3131,7 @@ export function ScheduleGridPanel({
         ) : null}
       </section>
 
-      <section id="regole" className="border-bottom py-3 mt-2">
+      <section id="regole" className="border-bottom py-4">
         <SectionHeader
           title="Regole"
           subtitle="Co-presenza o esclusione tra persone"
