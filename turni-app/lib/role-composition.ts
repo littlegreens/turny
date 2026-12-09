@@ -104,12 +104,22 @@ export function roleCoverageFromSlots(
   return out.length ? out : null;
 }
 
+export type RoleCompositionMissing = {
+  /** Etichetta ruolo come in configurazione (casing originale). */
+  role: string;
+  missing: number;
+};
+
 export type RoleCompositionCellIssue = {
   key: string;
   dateStr: string;
   shiftTypeId: string;
   shiftName: string;
   message: string;
+  /** Ruoli ancora scoperti (per messaggi essenziali in report/tooltip). */
+  missingRoles: RoleCompositionMissing[];
+  assignedCount: number;
+  minStaff: number;
 };
 
 type AssignmentLike = {
@@ -153,6 +163,9 @@ export function roleCompositionIssuesForCell(input: {
       shiftTypeId: input.shiftTypeId,
       shiftName: input.shiftName,
       message: `Composizione richiesta (${label}): persona extra senza ruolo configurato.`,
+      missingRoles: [{ role: "extra senza ruolo", missing: guestsWithoutRole.length }],
+      assignedCount: cell.length,
+      minStaff: input.minStaff,
     };
   }
 
@@ -182,17 +195,25 @@ export function roleCompositionIssuesForCell(input: {
     }
   }
 
+  const missingRoles: RoleCompositionMissing[] = [];
   const missing: string[] = [];
   for (const [role, need] of required) {
     const got = have.get(role) ?? 0;
-    if (got < need) missing.push(`${need - got}× ${role}`);
+    if (got < need) {
+      const n = need - got;
+      const orig = slots.find((s) => s && s.toLowerCase() === role) ?? role;
+      missingRoles.push({ role: orig, missing: n });
+      missing.push(`${n}× ${role}`);
+    }
   }
 
-  if (missing.length === 0 && cell.length >= input.minStaff) return null;
-  if (missing.length === 0 && cell.length < input.minStaff) {
-    missing.push(`${input.minStaff - cell.length}× posto`);
+  if (missingRoles.length === 0 && cell.length >= input.minStaff) return null;
+  if (missingRoles.length === 0 && cell.length < input.minStaff) {
+    const n = input.minStaff - cell.length;
+    missingRoles.push({ role: "persona", missing: n });
+    missing.push(`${n}× posto`);
   }
-  if (missing.length === 0) return null;
+  if (missingRoles.length === 0) return null;
 
   const requiredLabel = [...required.entries()].map(([r, n]) => `${n}× ${r}`).join(" + ");
   const assignedLabel =
@@ -206,6 +227,9 @@ export function roleCompositionIssuesForCell(input: {
     shiftTypeId: input.shiftTypeId,
     shiftName: input.shiftName,
     message: `Composizione errata (${input.shiftName}): servono ${requiredLabel}; attuale: ${assignedLabel}${missing.length ? ` (manca ${missing.join(", ")})` : ""}.`,
+    missingRoles,
+    assignedCount: cell.length,
+    minStaff: input.minStaff,
   };
 }
 

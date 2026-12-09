@@ -1518,6 +1518,7 @@ def _single_cp_solve(
                         }
                     )
             elif extra_mi[mi] and tot < c:
+                lbl = _member_label(mi)
                 alerts.append(
                     {
                         "type": "EXTRA_AVAIL_UNDER_CAP",

@@ -3,7 +3,7 @@
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { flushSync } from "react-dom";
-import { type DragEvent, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { Fragment, type DragEvent, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { ConfirmModal } from "@/components/confirm-modal";
 import { useBeforeUnloadWhen } from "@/hooks/use-unsaved-prompt";
 import { ColorPalettePicker } from "@/components/color-palette-picker";
@@ -14,14 +14,22 @@ import type { InfeasibilityHints } from "@/lib/infeasibility-hints";
 import { isShiftActiveOnDate, isFestivoOverride, parseHolidayOverrides, type HolidayOverrideDraft } from "@/lib/holiday-overrides";
 import { ScheduleHolidayOverridesPanel } from "@/components/schedule-holiday-overrides-panel";
 import { ScheduleExcelExportButton } from "@/components/schedule-excel-export-button";
+import { ScheduleSolverRelaxationsReport } from "@/components/schedule-solver-relaxations-report";
 import type { CoverageAlert, ExtraReportRow, MemberReportRow } from "@/lib/schedule-report";
 import { parseProfessionalRoles } from "@/lib/professional-roles";
 import { scanRoleCompositionIssues } from "@/lib/role-composition";
+import {
+  buildUnifiedGridIssues,
+  cellIssuesTooltip,
+  type CellCoverageInput,
+  type PersonIssueDraft,
+} from "@/lib/schedule-grid-issues";
 import type { ScheduleExtraPerson } from "@/lib/schedule-extra-people";
 import { ProfessionalRoleInput } from "@/components/professional-role-input";
 import {
   buildSolverRelaxationCellHighlights,
   hasUserVisibleSolverRelaxation,
+  isSolverRelaxationAlert,
 } from "@/lib/solver-relaxations-report";
 import {
   SCHEDULE_PREVIEW_ZOOM_LEVELS,
@@ -404,6 +412,13 @@ export function ScheduleGridPanel({
   const [hoverCellKey, setHoverCellKey] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  const [reportAccordions, setReportAccordions] = useState({
+    persone: false,
+    errori: false,
+    festivi: false,
+    regole: false,
+  });
+  const reportAutoOpenedRef = useRef(false);
   type RuleDraft = {
     id: string;
     name: string;
@@ -770,7 +785,9 @@ export function ScheduleGridPanel({
   }, [assignments, lastAutoGenerateAt]);
 
   const roleCompositionIssues = useMemo(() => {
-    if (!showGridControls) return { keys: new Set<string>(), rows: [] as { key: string; dateStr: string; shiftName: string; message: string }[] };
+    if (!showGridControls) {
+      return { keys: new Set<string>(), rows: [] as ReturnType<typeof scanRoleCompositionIssues>["rows"] };
+    }
     const membersById = new Map(members.map((m) => [m.id, { id: m.id, professionalRole: m.professionalRole }]));
     return scanRoleCompositionIssues({
       dates,
@@ -828,6 +845,206 @@ export function ScheduleGridPanel({
     () => buildSolverRelaxationCellHighlights(solverRelaxationAlerts),
     [solverRelaxationAlerts],
   );
+
+  const solverRuleAlerts = useMemo(() => {
+    const raw = Array.isArray(solverRelaxationAlerts) ? solverRelaxationAlerts : [];
+    return raw.filter((a) => {
+      if (!isSolverRelaxationAlert(a)) return false;
+      const t = String((a as { type?: unknown }).type);
+      return (
+        t === "DOW_RULE_RELAXED" ||
+        t === "ALWAYS_WITH_RELAXED" ||
+        t === "NEVER_WITH_RELAXED" ||
+        t === "REQ_DATE_MISS" ||
+        t === "REQ_SHIFT_MISS"
+      );
+    });
+  }, [solverRelaxationAlerts]);
+
+  const solverContractAlerts = useMemo(() => {
+    const raw = Array.isArray(solverRelaxationAlerts) ? solverRelaxationAlerts : [];
+    return raw.filter((a) => {
+      if (!isSolverRelaxationAlert(a)) return false;
+      const t = String((a as { type?: unknown }).type);
+      return (
+        t === "CONTRACT_CAP_MONTH" ||
+        t === "CONTRACT_CAP_NIGHTS" ||
+        t === "CONTRACT_CAP_SAT" ||
+        t === "CONTRACT_CAP_SUN" ||
+        t === "CONTRACT_CAP_WEEKEND" ||
+        t === "EXTRA_AVAIL_OVER_CAP" ||
+        t === "EXTRA_AVAIL_UNDER_CAP"
+      );
+    });
+  }, [solverRelaxationAlerts]);
+
+  const unifiedGridIssues = useMemo(() => {
+    if (!showGridControls) {
+      return {
+        days: [] as ReturnType<typeof buildUnifiedGridIssues>["days"],
+        byCellKey: new Map() as ReturnType<typeof buildUnifiedGridIssues>["byCellKey"],
+        personByAssignmentId: new Map() as ReturnType<typeof buildUnifiedGridIssues>["personByAssignmentId"],
+        problemCount: 0,
+      };
+    }
+
+    const roleByCell = new Map(roleCompositionIssues.rows.map((r) => [r.key, r]));
+    const overByCell = new Map<string, (typeof coverageOverAlerts)[number]>();
+    for (const a of coverageOverAlerts) {
+      overByCell.set(`${a.date}|${a.shiftTypeId}`, a);
+    }
+
+    const coverageCells: CellCoverageInput[] = [];
+    for (const d of days) {
+      const dateStr = d.dateStr;
+      for (const st of shiftTypes) {
+        const cellKey = `${dateStr}|${st.id}`;
+        const assigned = countByCell.get(cellKey) ?? 0;
+        const active = shiftActive(dateStr, st);
+        const stale = !active && assigned > 0;
+        if (!active && !stale) continue;
+
+        const roleIssue = roleByCell.get(cellKey);
+        const over = overByCell.get(cellKey);
+        const under = active && assigned < st.minStaff;
+        if (!roleIssue && !under && !stale && !over) continue;
+
+        coverageCells.push({
+          dateStr,
+          shiftTypeId: st.id,
+          shiftName: st.name,
+          assigned,
+          minStaff: st.minStaff,
+          maxStaff: st.maxStaff,
+          missingRoles: roleIssue?.missingRoles,
+          stale,
+          overstaffed: Boolean(over),
+        });
+      }
+    }
+
+    const personIssues: PersonIssueDraft[] = [];
+    for (const a of assignments) {
+      const st = shiftTypes.find((x) => x.id === a.shiftTypeId);
+      if (st && !shiftActive(a.date, st)) {
+        personIssues.push({
+          assignmentId: a.id,
+          memberLabel: a.memberLabel,
+          dateStr: a.date,
+          shiftTypeId: a.shiftTypeId,
+          kind: "stale_shift",
+          variant: "error",
+        });
+        continue;
+      }
+      if (
+        !a.isGuest &&
+        memberHadNightOnDate(a.memberId, shiftDateAddIso(a.date, -1), assignments, shiftTypes)
+      ) {
+        personIssues.push({
+          assignmentId: a.id,
+          memberLabel: a.memberLabel,
+          dateStr: a.date,
+          shiftTypeId: a.shiftTypeId,
+          kind: "rest_after_night",
+          variant: "error",
+          nightDate: shiftDateAddIso(a.date, -1),
+        });
+        continue;
+      }
+      const k = assignmentDayPersonKey(a);
+      const overlap = (overlapByMemberDate.get(k) ?? 0) > 1;
+      const unavailable =
+        !a.isGuest &&
+        (unavailSet.has(`${a.memberId}|${a.date}`) ||
+          unavailShiftSet.has(`${a.memberId}|${a.date}|${a.shiftTypeId}`));
+      if (unavailable) {
+        personIssues.push({
+          assignmentId: a.id,
+          memberLabel: a.memberLabel,
+          dateStr: a.date,
+          shiftTypeId: a.shiftTypeId,
+          kind: "unavailable",
+          variant: "error",
+        });
+        continue;
+      }
+      if (!a.isGuest && noHolidayWorkMemberIds.has(a.memberId) && festivoDateSet.has(a.date)) {
+        personIssues.push({
+          assignmentId: a.id,
+          memberLabel: a.memberLabel,
+          dateStr: a.date,
+          shiftTypeId: a.shiftTypeId,
+          kind: "holiday",
+          variant: "error",
+        });
+        continue;
+      }
+      if (overlap && !a.isGuest && multiRequiredShiftDaySet.has(`${a.memberId}|${a.date}`)) {
+        personIssues.push({
+          assignmentId: a.id,
+          memberLabel: a.memberLabel,
+          dateStr: a.date,
+          shiftTypeId: a.shiftTypeId,
+          kind: "multi_required",
+          variant: "warning",
+        });
+        continue;
+      }
+      if (overlap) {
+        personIssues.push({
+          assignmentId: a.id,
+          memberLabel: a.memberLabel,
+          dateStr: a.date,
+          shiftTypeId: a.shiftTypeId,
+          kind: "overlap",
+          variant: "error",
+        });
+        continue;
+      }
+      if (!a.isGuest && relaxationHighlights.memberDateKeys.has(`${a.memberId}|${a.date}`)) {
+        personIssues.push({
+          assignmentId: a.id,
+          memberLabel: a.memberLabel,
+          dateStr: a.date,
+          shiftTypeId: a.shiftTypeId,
+          kind: "solver",
+          variant: "error",
+          customMessage: `${a.memberLabel.trim()} avviso motore su questa data`,
+        });
+      }
+    }
+
+    return buildUnifiedGridIssues({
+      shiftTypes: shiftTypes.map((s) => ({ id: s.id, name: s.name })),
+      coverageCells,
+      personIssues,
+    });
+  }, [
+    showGridControls,
+    roleCompositionIssues.rows,
+    coverageOverAlerts,
+    days,
+    shiftTypes,
+    countByCell,
+    holidayList,
+    assignments,
+    overlapByMemberDate,
+    unavailSet,
+    unavailShiftSet,
+    noHolidayWorkMemberIds,
+    festivoDateSet,
+    multiRequiredShiftDaySet,
+    relaxationHighlights.memberDateKeys,
+  ]);
+
+  useEffect(() => {
+    if (reportAutoOpenedRef.current) return;
+    if (!showGridControls || unifiedGridIssues.problemCount <= 0) return;
+    reportAutoOpenedRef.current = true;
+    setReportOpen(true);
+    setReportAccordions((prev) => ({ ...prev, errori: true }));
+  }, [showGridControls, unifiedGridIssues.problemCount]);
 
   const memberById = useMemo(() => {
     const m = new Map<string, MemberOpt>();
@@ -2081,64 +2298,20 @@ export function ScheduleGridPanel({
 
   function getAssignmentIssueDetails(a: GridAssignment): { message: string; variant: "error" | "warning" } | null {
     if (!showGridControls) return null;
-    const st = shiftTypes.find((x) => x.id === a.shiftTypeId);
-    if (st && !shiftActive(a.date, st)) {
-      return { message: "turno non attivo in calendario per questa data", variant: "error" };
-    }
-    if (
-      !a.isGuest &&
-      memberHadNightOnDate(a.memberId, shiftDateAddIso(a.date, -1), assignments, shiftTypes)
-    ) {
-      return { message: "riposo obbligatorio dopo turno notturno", variant: "error" };
-    }
-    const k = assignmentDayPersonKey(a);
-    const overlap = (overlapByMemberDate.get(k) ?? 0) > 1;
-    const unavailable =
-      !a.isGuest &&
-      (unavailSet.has(`${a.memberId}|${a.date}`) ||
-        unavailShiftSet.has(`${a.memberId}|${a.date}|${a.shiftTypeId}`));
-    if (unavailable) return { message: "giorno non consentito", variant: "error" };
-    if (
-      !a.isGuest &&
-      noHolidayWorkMemberIds.has(a.memberId) &&
-      festivoDateSet.has(a.date)
-    ) {
-      return { message: "assegnato nonostante evita festivi", variant: "error" };
-    }
-    if (overlap && !a.isGuest && multiRequiredShiftDaySet.has(`${a.memberId}|${a.date}`)) {
-      return {
-        message:
-          "Più obblighi turno lo stesso giorno: eccezione al limite «un turno al giorno». Spiegazione sotto la griglia se presente.",
-        variant: "warning",
-      };
-    }
-    if (overlap) return { message: "doppio turno stesso giorno", variant: "error" };
-    const cellKey = `${a.date}|${a.shiftTypeId}`;
-    if (roleCompositionIssues.keys.has(cellKey)) {
-      return { message: "composizione ruoli incompleta su questa fascia (manca PS o degenza)", variant: "error" };
-    }
-    return null;
-  }
-
-  function getSolverRelaxationChipHint(a: GridAssignment): string | null {
-    if (!showGridControls) return null;
-    // CONTRACT_CAP: non mostrare ! su ogni chip (non sappiamo quale è «di troppo»).
-    // Il dettaglio è nel report sotto la griglia.
-    if (
-      !a.isGuest &&
-      relaxationHighlights.memberDateKeys.has(`${a.memberId}|${a.date}`)
-    ) {
-      return "Avviso del motore su questa data; dettaglio sotto la griglia.";
-    }
-    return null;
+    return unifiedGridIssues.personByAssignmentId.get(a.id) ?? null;
   }
 
   function chipClass(a: GridAssignment) {
     const d = getAssignmentIssueDetails(a);
-    const solver = Boolean(getSolverRelaxationChipHint(a));
-    if (d?.variant === "warning") return solver ? "border border-danger border-2" : "border border-warning border-2";
-    if (d?.variant === "error" || solver) return "border border-danger border-2";
+    if (d?.variant === "warning") return "border border-warning border-2";
+    if (d?.variant === "error") return "border border-danger border-2";
     return "border border-0";
+  }
+
+  function cellIssueTitle(dateStr: string, shiftTypeId: string, fallback?: string): string | undefined {
+    if (!showGridControls) return fallback;
+    const tip = cellIssuesTooltip(unifiedGridIssues.byCellKey.get(`${dateStr}|${shiftTypeId}`));
+    return tip ?? fallback;
   }
 
   function setDragGhost(e: DragEvent, label: string) {
@@ -2164,9 +2337,10 @@ export function ScheduleGridPanel({
   function renderAssignmentChip(a: GridAssignment, forCalendar?: boolean) {
     const { stdBg, stdColor } = chipColorsForAssignment(a);
     const issueDetail = getAssignmentIssueDetails(a);
-    const solverHint = getSolverRelaxationChipHint(a);
-    const issue = issueDetail?.message ?? solverHint ?? null;
-    const issueIsWarning = issueDetail?.variant === "warning" && !solverHint;
+    const issue = issueDetail?.message ?? null;
+    const issueIsWarning = issueDetail?.variant === "warning";
+    const cellTip = cellIssueTitle(a.date, a.shiftTypeId);
+    const chipTitle = issue ?? cellTip ?? a.memberLabel;
     return (
       <div
         key={a.id}
@@ -2174,10 +2348,11 @@ export function ScheduleGridPanel({
         style={{
           backgroundColor: stdBg,
           borderColor:
-            issueIsWarning ? "#ffc107" : issueDetail?.variant === "error" || solverHint ? "#dc3545" : undefined,
+            issueIsWarning ? "#ffc107" : issueDetail?.variant === "error" ? "#dc3545" : undefined,
           maxWidth: "100%",
           cursor: canEdit ? "grab" : "default",
         }}
+        title={chipTitle}
         draggable={canEdit}
         onClick={(e) => e.stopPropagation()}
         onDragStart={(e) => {
@@ -2203,7 +2378,7 @@ export function ScheduleGridPanel({
             maxWidth: forCalendar ? "100%" : 120,
             flex: forCalendar ? "1 1 0" : undefined,
           }}
-          title={a.memberLabel}
+          title={chipTitle}
         >
           {a.memberLabel}
         </span>
@@ -2551,17 +2726,13 @@ export function ScheduleGridPanel({
                           boxShadow: under ? "inset 0 0 0 2px #dc3545" : undefined,
                           cursor: canEdit && !shiftInactive ? "copy" : "default",
                         }}
-                        title={
-                          staleAssignments
-                            ? "Persone assegnate su turno non attivo in calendario"
-                            : roleCompositionBad
-                              ? "Composizione ruoli errata per questa fascia"
-                              : underStaff
-                              ? `Sottocopertura: ${cell.length}/${st.minStaff} — ${st.name}`
-                              : canEdit && !shiftInactive
-                                ? "Clic per aggiungere; trascina da elenco persone"
-                                : undefined
-                        }
+                        title={cellIssueTitle(
+                          dateStr,
+                          st.id,
+                          canEdit && !shiftInactive
+                            ? "Clic per aggiungere; trascina da elenco persone"
+                            : undefined,
+                        )}
                         onClick={(e) => {
                           if (!canEdit || shiftInactive) return;
                           const el = e.target as HTMLElement;
@@ -2703,17 +2874,13 @@ export function ScheduleGridPanel({
                               outlineOffset: 0,
                               boxShadow: under ? "inset 0 0 0 2px #dc3545" : undefined,
                             }}
-                            title={
-                              staleAssignments
-                                ? "Persone assegnate su turno non attivo in calendario"
-                                : roleCompositionBad
-                                  ? "Composizione ruoli errata per questa fascia"
-                                  : underStaff
-                                    ? `Sottocopertura: ${cell.length}/${st.minStaff} — ${st.name}`
-                                    : canEdit && !shiftInactive
-                                      ? "Clic per aggiungere; trascina da elenco persone"
-                                      : undefined
-                            }
+                            title={cellIssueTitle(
+                              dateStr,
+                              st.id,
+                              canEdit && !shiftInactive
+                                ? "Clic per aggiungere; trascina da elenco persone"
+                                : undefined,
+                            )}
                             onClick={(e) => {
                               if (!canEdit || shiftInactive) return;
                               const el = e.target as HTMLElement;
@@ -2785,235 +2952,278 @@ export function ScheduleGridPanel({
 
       <section id="report" className="card mt-3">
         <div className="card-body">
-          <h3 className="mb-3">Report</h3>
-          {!reportOpen ? (
-            <div className="d-flex justify-content-start">
-              <button type="button" className="btn btn-outline-secondary" onClick={() => setReportOpen(true)}>
-                Visualizza report
+          <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+            <h3 className="mb-0">Report</h3>
+            {reportOpen ? (
+              <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => setReportOpen(false)}>
+                Nascondi
               </button>
-            </div>
-          ) : (
-          <>
-      <section className="card border-0 shadow-sm overflow-hidden">
-          <div className="card-header bg-white border-bottom py-3 px-4">
-            <h2 className="h6 fw-semibold mb-0">Riepilogo per persona</h2>
-          </div>
-          <div className="table-responsive">
-            <table className="table table-hover align-middle mb-0">
-              <thead className="table-light">
-                <tr>
-                  <th scope="col" className="ps-4 py-3 border-0 text-secondary text-uppercase small fw-semibold">
-                    Persona
-                  </th>
-                  <th scope="col" className="text-end py-3 border-0 text-secondary text-uppercase small fw-semibold">
-                    Turni
-                  </th>
-                  <th scope="col" className="text-end py-3 border-0 text-secondary text-uppercase small fw-semibold">
-                    Notti
-                  </th>
-                  <th scope="col" className="text-end py-3 border-0 text-secondary text-uppercase small fw-semibold">
-                    Sabati
-                  </th>
-                  <th scope="col" className="text-end py-3 border-0 text-secondary text-uppercase small fw-semibold">
-                    Festivi
-                  </th>
-                  <th scope="col" className="text-end py-3 border-0 text-secondary text-uppercase small fw-semibold">
-                    Ore
-                  </th>
-                  <th scope="col" className="text-end pe-4 py-3 border-0 text-secondary text-uppercase small fw-semibold">
-                    Gg liberi
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {riepilogoAllPeople.map((r) => {
-                  const rowBg = r.rowColor ? `${r.rowColor}14` : undefined;
-                  return (
-                    <tr key={r.id} style={{ backgroundColor: rowBg }}>
-                      <td className="ps-4 py-3">
-                        <div className="d-flex align-items-center gap-2 flex-wrap">
-                          {r.isExtra ? (
-                            <span className="badge rounded-pill text-bg-secondary flex-shrink-0" style={{ fontSize: 10 }}>
-                              Extra
-                            </span>
-                          ) : null}
-                          <span className="fw-semibold" style={r.rowColor ? { color: r.rowColor } : undefined}>
-                            {r.label}
-                          </span>
-                        </div>
-                        {r.professionalRole ? (
-                          <div className="small text-secondary mt-1">{r.professionalRole}</div>
-                        ) : null}
-                      </td>
-                      <td className="text-end">{r.shiftCount}</td>
-                      <td className="text-end text-secondary">{r.nightCount > 0 ? r.nightCount : "—"}</td>
-                      <td className="text-end text-secondary">{r.satCount > 0 ? r.satCount : "—"}</td>
-                      <td className="text-end text-secondary">{r.festiveCount > 0 ? r.festiveCount : "—"}</td>
-                      <td className="text-end fw-semibold">{r.hoursTotal}</td>
-                      <td className="text-end pe-4">{r.freeDays}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-      </section>
-
-      <section className="card mt-3 border-0 shadow-sm">
-          <h2 className="h6 fw-semibold mb-2">Copertura</h2>
-          <p className="small text-secondary mb-3">
-            Confronto tra assegnazioni attuali e organico minimo/massimo per data e tipo turno (come sulla griglia).
-          </p>
-          {!showGridControls ? (
-            <p className="text-secondary small mb-0">
-              Genera i turni (con almeno un&apos;assegnazione) per vedere i controlli di copertura.
-            </p>
-          ) : understaffedCells.rows.length === 0 &&
-            roleCompositionIssues.rows.length === 0 &&
-            coverageOverAlerts.length === 0 ? (
-            <p className="text-secondary small mb-0">Nessun problema: tutte le celle attive rispettano min, max e composizione ruoli.</p>
-          ) : (
-            <div className="d-grid gap-3">
-              {roleCompositionIssues.rows.length > 0 ? (
-                <div className="alert alert-danger border border-danger mb-0" role="status">
-                  <div className="fw-semibold">Composizione ruoli errata</div>
-                  <p className="small mb-2 text-secondary">
-                    Slot con persone assegnate ma mix ruoli diverso da quello configurato (es. 2 PS invece di PS + degenza).
-                    Meglio lasciare un buco che un mix sbagliato.
-                  </p>
-                  <div className="small" style={{ maxHeight: 360, overflowY: "auto" }}>
-                    <ul className="mb-0 ps-3">
-                      {roleCompositionIssues.rows.map((r) => (
-                        <li key={r.key}>
-                          <strong>{formatDateIt(r.dateStr)}</strong> · {r.message}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-              ) : null}
-              {understaffedCells.rows.length > 0 ? (
-                <div className="alert alert-danger border border-danger mb-0" role="status">
-                  <div className="fw-semibold">Sotto il minimo organico</div>
-                  <p className="small mb-2 text-secondary">
-                    Slot con meno persone del minimo richiesto per quella fascia. Sulla griglia il bordo rosso su queste celle è visibile
-                    dopo un «Genera turni» che ha creato assegnazioni automatiche.
-                  </p>
-                  <div className="small" style={{ maxHeight: 360, overflowY: "auto" }}>
-                    <ul className="mb-0 ps-3">
-                      {understaffedCells.rows.map((r) => (
-                        <li key={r.key}>
-                          <strong>{formatDateIt(r.dateStr)}</strong> · {r.shiftName}: {r.assigned}/{r.min} persone
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-              ) : null}
-              {coverageOverAlerts.length > 0 ? (
-                <div className="alert alert-warning border border-warning mb-0" role="status">
-                  <div className="fw-semibold">Sopra il massimo organico</div>
-                  <p className="small mb-2 text-secondary">Troppe persone sullo stesso slot rispetto al tetto configurato.</p>
-                  <div className="small" style={{ maxHeight: 280, overflowY: "auto" }}>
-                    <ul className="mb-0 ps-3">
-                      {coverageOverAlerts.map((a, i) => (
-                        <li key={`over-${a.date}-${a.shiftTypeId}-${i}`}>
-                          <strong>{formatDateIt(a.date)}</strong> · {a.shiftName}: {a.count} persone
-                          {a.maxStaff != null ? ` (massimo ${a.maxStaff})` : ""}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          )}
-      </section>
-
-      <div className="mt-3 d-flex justify-content-start">
-        <button type="button" className="btn btn-outline-secondary" onClick={() => setReportOpen(false)}>
-          Nascondi report
-        </button>
-      </div>
-          </>
-          )}
-        </div>
-      </section>
-
-      <section id="regole" className="mt-3">
-        <section className="card">
-          <div className="card-body py-3">
-            <div>
-              <h3 className="mb-1">Regole turno</h3>
-              <p className="small text-secondary mb-0">Regole generali di co-presenza o esclusione tra persone.</p>
-              {!canEditRules ? (
-                <p className="small text-warning mb-0 mt-1">Modifica consentita solo quando il turno è in bozza.</p>
-              ) : null}
-            </div>
-
-            {rulesDraft.length === 0 ? (
-              <>
-                <div className="mt-3 border rounded-3 p-3">
-                  <p className="small text-secondary mb-0">Non ci sono regole.</p>
-                </div>
-                <div className="mt-3">
-                  <button type="button" className="btn btn-sm btn-success" onClick={() => openRuleModal(null)} disabled={!canEditRules || loadingKey !== null}>
-                    Aggiungi regola
-                  </button>
-                </div>
-              </>
             ) : (
-              <div className="d-grid gap-2 mt-3">
-                {rulesDraft.map((r) => (
-                  <div key={r.id} className="border rounded-3 p-3 d-flex justify-content-between align-items-start gap-3 flex-wrap">
-                    <div style={{ minWidth: 260, flex: 1 }}>
-                      <div className="fw-semibold">{r.name}</div>
-                      <div className="small text-secondary">
-                        {r.kind === "ALWAYS_WITH" ? "Deve stare con" : "Non deve stare con"} ·{" "}
-                        {r.dates && r.dates.length ? `${r.dates.length} giorni selezionati` : "Sempre (tutto il periodo)"}
-                      </div>
-                    </div>
-                    <div className="d-flex gap-2">
-                      <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => openRuleModal(r.id)} disabled={loadingKey !== null || !canEditRules}>
-                        Modifica
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-danger turny-btn-action"
-                        onClick={() => setDeleteRuleTargetId(r.id)}
-                        disabled={loadingKey !== null || !canEditRules}
-                      >
-                        Elimina
-                      </button>
-                    </div>
-                  </div>
-                ))}
-                <div className="d-flex justify-content-end mt-1">
-                  <button type="button" className="btn btn-sm btn-success" onClick={() => openRuleModal(null)} disabled={!canEditRules || loadingKey !== null}>
-                    Aggiungi regola
-                  </button>
-                </div>
-              </div>
+              <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => setReportOpen(true)}>
+                Visualizza report
+                {unifiedGridIssues.problemCount > 0 ? (
+                  <span className="badge text-bg-danger ms-2">{unifiedGridIssues.problemCount}</span>
+                ) : null}
+              </button>
             )}
           </div>
-        </section>
+          {reportOpen ? (
+            <div className="accordion" id="schedule-report-accordion">
+              <div className="accordion-item">
+                <h2 className="accordion-header">
+                  <button
+                    type="button"
+                    className={`accordion-button ${reportAccordions.persone ? "" : "collapsed"}`}
+                    onClick={() => setReportAccordions((p) => ({ ...p, persone: !p.persone }))}
+                    aria-expanded={reportAccordions.persone}
+                  >
+                    Persone
+                    <span className="badge text-bg-secondary ms-2">{riepilogoAllPeople.length}</span>
+                  </button>
+                </h2>
+                <div className={`accordion-collapse collapse ${reportAccordions.persone ? "show" : ""}`}>
+                  <div className="accordion-body p-0">
+                    <div className="table-responsive">
+                      <table className="table table-hover align-middle mb-0">
+                        <thead className="table-light">
+                          <tr>
+                            <th scope="col" className="ps-4 py-3 border-0 text-secondary text-uppercase small fw-semibold">
+                              Persona
+                            </th>
+                            <th scope="col" className="text-end py-3 border-0 text-secondary text-uppercase small fw-semibold">
+                              Turni
+                            </th>
+                            <th scope="col" className="text-end py-3 border-0 text-secondary text-uppercase small fw-semibold">
+                              Notti
+                            </th>
+                            <th scope="col" className="text-end py-3 border-0 text-secondary text-uppercase small fw-semibold">
+                              Sabati
+                            </th>
+                            <th scope="col" className="text-end py-3 border-0 text-secondary text-uppercase small fw-semibold">
+                              Festivi
+                            </th>
+                            <th scope="col" className="text-end py-3 border-0 text-secondary text-uppercase small fw-semibold">
+                              Ore
+                            </th>
+                            <th scope="col" className="text-end pe-4 py-3 border-0 text-secondary text-uppercase small fw-semibold">
+                              Gg liberi
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {riepilogoAllPeople.map((r) => {
+                            const rowBg = r.rowColor ? `${r.rowColor}14` : undefined;
+                            return (
+                              <tr key={r.id} style={{ backgroundColor: rowBg }}>
+                                <td className="ps-4 py-3">
+                                  <div className="d-flex align-items-center gap-2 flex-wrap">
+                                    {r.isExtra ? (
+                                      <span className="badge rounded-pill text-bg-secondary flex-shrink-0" style={{ fontSize: 10 }}>
+                                        Extra
+                                      </span>
+                                    ) : null}
+                                    <span className="fw-semibold" style={r.rowColor ? { color: r.rowColor } : undefined}>
+                                      {r.label}
+                                    </span>
+                                  </div>
+                                  {r.professionalRole ? (
+                                    <div className="small text-secondary mt-1">{r.professionalRole}</div>
+                                  ) : null}
+                                </td>
+                                <td className="text-end">{r.shiftCount}</td>
+                                <td className="text-end text-secondary">{r.nightCount > 0 ? r.nightCount : "—"}</td>
+                                <td className="text-end text-secondary">{r.satCount > 0 ? r.satCount : "—"}</td>
+                                <td className="text-end text-secondary">{r.festiveCount > 0 ? r.festiveCount : "—"}</td>
+                                <td className="text-end fw-semibold">{r.hoursTotal}</td>
+                                <td className="text-end pe-4">{r.freeDays}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                    {solverContractAlerts.length > 0 ? (
+                      <div className="px-3 pb-3">
+                        <ScheduleSolverRelaxationsReport alerts={solverContractAlerts} />
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
 
-        <section className="card mt-3">
-          <div className="card-body py-3">
-            <div>
-              <h3 className="mb-1">Festivi e eccezioni</h3>
-              <p className="small text-secondary mb-0">Override relativi a questo turno (non al calendario).</p>
+              <div className="accordion-item">
+                <h2 className="accordion-header">
+                  <button
+                    type="button"
+                    className={`accordion-button ${reportAccordions.errori ? "" : "collapsed"} ${
+                      unifiedGridIssues.problemCount > 0 ? "text-danger" : ""
+                    }`}
+                    onClick={() => setReportAccordions((p) => ({ ...p, errori: !p.errori }))}
+                    aria-expanded={reportAccordions.errori}
+                  >
+                    Errori
+                    {unifiedGridIssues.problemCount > 0 ? (
+                      <span className="badge text-bg-danger ms-2">{unifiedGridIssues.problemCount}</span>
+                    ) : (
+                      <span className="badge text-bg-secondary ms-2">0</span>
+                    )}
+                  </button>
+                </h2>
+                <div className={`accordion-collapse collapse ${reportAccordions.errori ? "show" : ""}`}>
+                  <div className="accordion-body">
+                    {!showGridControls ? (
+                      <p className="text-secondary small mb-0">
+                        Genera i turni (con almeno un&apos;assegnazione) per vedere gli errori di copertura.
+                      </p>
+                    ) : unifiedGridIssues.days.length === 0 ? (
+                      <p className="text-secondary small mb-0">Nessun errore.</p>
+                    ) : (
+                      <div className="small" style={{ maxHeight: 420, overflowY: "auto" }}>
+                        {unifiedGridIssues.days.map((day) => (
+                          <p key={day.dateStr} className="mb-2">
+                            {day.shifts.map((sh, i) => (
+                              <Fragment key={sh.cellKey}>
+                                {i > 0 ? " | " : null}
+                                <strong>
+                                  {i === 0 ? `${day.dateLabel} ${sh.shiftName}` : sh.shiftName}
+                                </strong>{" "}
+                                {sh.problems.join(" | ")}
+                              </Fragment>
+                            ))}
+                          </p>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="accordion-item" id="festivi">
+                <h2 className="accordion-header">
+                  <button
+                    type="button"
+                    className={`accordion-button ${reportAccordions.festivi ? "" : "collapsed"}`}
+                    onClick={() => setReportAccordions((p) => ({ ...p, festivi: !p.festivi }))}
+                    aria-expanded={reportAccordions.festivi}
+                  >
+                    Festivi e eccezioni
+                    <span className="badge text-bg-secondary ms-2">{holidayList.length}</span>
+                  </button>
+                </h2>
+                <div className={`accordion-collapse collapse ${reportAccordions.festivi ? "show" : ""}`}>
+                  <div className="accordion-body">
+                    <p className="small text-secondary mb-3">Override relativi a questo turno (non al calendario).</p>
+                    <ScheduleHolidayOverridesPanel
+                      scheduleId={scheduleId}
+                      canEdit={canEditRules}
+                      initialScheduleRules={scheduleRules}
+                      shiftTypes={shiftTypes.map((st) => ({
+                        id: st.id,
+                        name: st.name,
+                        activeWeekdays: st.activeWeekdays,
+                      }))}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="accordion-item" id="regole">
+                <h2 className="accordion-header">
+                  <button
+                    type="button"
+                    className={`accordion-button ${reportAccordions.regole ? "" : "collapsed"}`}
+                    onClick={() => setReportAccordions((p) => ({ ...p, regole: !p.regole }))}
+                    aria-expanded={reportAccordions.regole}
+                  >
+                    Regole
+                    <span className="badge text-bg-secondary ms-2">
+                      {rulesDraft.length + solverRuleAlerts.length}
+                    </span>
+                  </button>
+                </h2>
+                <div className={`accordion-collapse collapse ${reportAccordions.regole ? "show" : ""}`}>
+                  <div className="accordion-body">
+                    <p className="small text-secondary mb-2">Regole di co-presenza o esclusione tra persone.</p>
+                    {!canEditRules ? (
+                      <p className="small text-warning mb-2">Modifica consentita solo quando il turno è in bozza.</p>
+                    ) : null}
+
+                    {rulesDraft.length === 0 ? (
+                      <>
+                        <div className="border rounded-3 p-3">
+                          <p className="small text-secondary mb-0">Non ci sono regole.</p>
+                        </div>
+                        <div className="mt-3">
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-success"
+                            onClick={() => openRuleModal(null)}
+                            disabled={!canEditRules || loadingKey !== null}
+                          >
+                            Aggiungi regola
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="d-grid gap-2">
+                        {rulesDraft.map((r) => (
+                          <div
+                            key={r.id}
+                            className="border rounded-3 p-3 d-flex justify-content-between align-items-start gap-3 flex-wrap"
+                          >
+                            <div style={{ minWidth: 260, flex: 1 }}>
+                              <div className="fw-semibold">{r.name}</div>
+                              <div className="small text-secondary">
+                                {r.kind === "ALWAYS_WITH" ? "Deve stare con" : "Non deve stare con"} ·{" "}
+                                {r.dates && r.dates.length
+                                  ? `${r.dates.length} giorni selezionati`
+                                  : "Sempre (tutto il periodo)"}
+                              </div>
+                            </div>
+                            <div className="d-flex gap-2">
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-outline-secondary"
+                                onClick={() => openRuleModal(r.id)}
+                                disabled={loadingKey !== null || !canEditRules}
+                              >
+                                Modifica
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-danger turny-btn-action"
+                                onClick={() => setDeleteRuleTargetId(r.id)}
+                                disabled={loadingKey !== null || !canEditRules}
+                              >
+                                Elimina
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                        <div className="d-flex justify-content-end mt-1">
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-success"
+                            onClick={() => openRuleModal(null)}
+                            disabled={!canEditRules || loadingKey !== null}
+                          >
+                            Aggiungi regola
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {solverRuleAlerts.length > 0 ? (
+                      <div className="mt-3">
+                        <ScheduleSolverRelaxationsReport alerts={solverRuleAlerts} />
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
             </div>
-            <div className="mt-3">
-              <ScheduleHolidayOverridesPanel
-                scheduleId={scheduleId}
-                canEdit={canEditRules}
-                initialScheduleRules={scheduleRules}
-                shiftTypes={shiftTypes.map((st) => ({ id: st.id, name: st.name, activeWeekdays: st.activeWeekdays }))}
-              />
-            </div>
-          </div>
-        </section>
+          ) : null}
+        </div>
       </section>
 
       {ruleModalOpen ? (
