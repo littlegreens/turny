@@ -142,3 +142,33 @@ export function formatIsoDateIt(iso: string): string {
     return iso;
   }
 }
+
+/**
+ * Messaggio concreto per chip persona×data (niente «avviso motore» generico).
+ * Null se non c’è un testo utile → non mostrare il !.
+ */
+export function solverPersonDateHint(
+  memberId: string,
+  dateStr: string,
+  memberLabel: string,
+  alerts: unknown[],
+): string | null {
+  const name = memberLabel.trim() || "Persona";
+  const list = Array.isArray(alerts) ? alerts : [];
+  for (const raw of list) {
+    if (!isSolverRelaxationAlert(raw)) continue;
+    const a = raw as Record<string, unknown>;
+    if (String(a.memberId ?? "") !== memberId) continue;
+    const t = String(a.type ?? "");
+    const msg = typeof a.message === "string" ? a.message.trim() : "";
+    const matchesDate =
+      (t === "DOW_RULE_RELAXED" && (a.fromDate === dateStr || a.toDate === dateStr)) ||
+      ((t === "REQ_DATE_MISS" || t === "REQ_SHIFT_MISS") && a.date === dateStr);
+    if (!matchesDate) continue;
+    if (msg) return msg.length > 140 ? `${msg.slice(0, 137)}…` : msg;
+    if (t === "DOW_RULE_RELAXED") return `${name} regola calendario ammorbidita`;
+    if (t === "REQ_DATE_MISS") return `${name} obbligo giorno non nel piano`;
+    if (t === "REQ_SHIFT_MISS") return `${name} obbligo turno non nel piano`;
+  }
+  return null;
+}

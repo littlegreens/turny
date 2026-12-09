@@ -28,8 +28,8 @@ import type { ScheduleExtraPerson } from "@/lib/schedule-extra-people";
 import { ProfessionalRoleInput } from "@/components/professional-role-input";
 import {
   buildSolverRelaxationCellHighlights,
-  hasUserVisibleSolverRelaxation,
   isSolverRelaxationAlert,
+  solverPersonDateHint,
 } from "@/lib/solver-relaxations-report";
 import {
   SCHEDULE_PREVIEW_ZOOM_LEVELS,
@@ -411,14 +411,13 @@ export function ScheduleGridPanel({
   const [memberBaseShiftOff, setMemberBaseShiftOff] = useState<Record<string, boolean>>({});
   const [hoverCellKey, setHoverCellKey] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
-  const [reportOpen, setReportOpen] = useState(false);
-  const [reportAccordions, setReportAccordions] = useState({
+  /** Quattro sezioni indipendenti apri/chiudi (tutte chiuse di default). */
+  const [sectionOpen, setSectionOpen] = useState({
     persone: false,
     errori: false,
     festivi: false,
     regole: false,
   });
-  const reportAutoOpenedRef = useRef(false);
   type RuleDraft = {
     id: string;
     name: string;
@@ -1003,15 +1002,18 @@ export function ScheduleGridPanel({
         continue;
       }
       if (!a.isGuest && relaxationHighlights.memberDateKeys.has(`${a.memberId}|${a.date}`)) {
-        personIssues.push({
-          assignmentId: a.id,
-          memberLabel: a.memberLabel,
-          dateStr: a.date,
-          shiftTypeId: a.shiftTypeId,
-          kind: "solver",
-          variant: "error",
-          customMessage: `${a.memberLabel.trim()} avviso motore su questa data`,
-        });
+        const concrete = solverPersonDateHint(a.memberId, a.date, a.memberLabel, solverRelaxationAlerts);
+        if (concrete) {
+          personIssues.push({
+            assignmentId: a.id,
+            memberLabel: a.memberLabel,
+            dateStr: a.date,
+            shiftTypeId: a.shiftTypeId,
+            kind: "solver",
+            variant: "error",
+            customMessage: concrete,
+          });
+        }
       }
     }
 
@@ -1036,15 +1038,8 @@ export function ScheduleGridPanel({
     festivoDateSet,
     multiRequiredShiftDaySet,
     relaxationHighlights.memberDateKeys,
+    solverRelaxationAlerts,
   ]);
-
-  useEffect(() => {
-    if (reportAutoOpenedRef.current) return;
-    if (!showGridControls || unifiedGridIssues.problemCount <= 0) return;
-    reportAutoOpenedRef.current = true;
-    setReportOpen(true);
-    setReportAccordions((prev) => ({ ...prev, errori: true }));
-  }, [showGridControls, unifiedGridIssues.problemCount]);
 
   const memberById = useMemo(() => {
     const m = new Map<string, MemberOpt>();
@@ -1758,9 +1753,6 @@ export function ScheduleGridPanel({
       }
       const genAlerts = Array.isArray(payload.alerts) ? payload.alerts : [];
       setSolverRelaxationAlerts(genAlerts);
-      if (hasUserVisibleSolverRelaxation(genAlerts)) {
-        setReportOpen(true);
-      }
       router.refresh();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -2950,277 +2942,250 @@ export function ScheduleGridPanel({
       )}
       </section>
 
-      <section id="report" className="card mt-3">
-        <div className="card-body">
-          <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
-            <h3 className="mb-0">Report</h3>
-            {reportOpen ? (
-              <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => setReportOpen(false)}>
-                Nascondi
-              </button>
-            ) : (
-              <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => setReportOpen(true)}>
-                Visualizza report
-                {unifiedGridIssues.problemCount > 0 ? (
-                  <span className="badge text-bg-danger ms-2">{unifiedGridIssues.problemCount}</span>
-                ) : null}
-              </button>
-            )}
-          </div>
-          {reportOpen ? (
-            <div className="accordion" id="schedule-report-accordion">
-              <div className="accordion-item">
-                <h2 className="accordion-header">
-                  <button
-                    type="button"
-                    className={`accordion-button ${reportAccordions.persone ? "" : "collapsed"}`}
-                    onClick={() => setReportAccordions((p) => ({ ...p, persone: !p.persone }))}
-                    aria-expanded={reportAccordions.persone}
-                  >
-                    Persone
-                    <span className="badge text-bg-secondary ms-2">{riepilogoAllPeople.length}</span>
-                  </button>
-                </h2>
-                <div className={`accordion-collapse collapse ${reportAccordions.persone ? "show" : ""}`}>
-                  <div className="accordion-body p-0">
-                    <div className="table-responsive">
-                      <table className="table table-hover align-middle mb-0">
-                        <thead className="table-light">
-                          <tr>
-                            <th scope="col" className="ps-4 py-3 border-0 text-secondary text-uppercase small fw-semibold">
-                              Persona
-                            </th>
-                            <th scope="col" className="text-end py-3 border-0 text-secondary text-uppercase small fw-semibold">
-                              Turni
-                            </th>
-                            <th scope="col" className="text-end py-3 border-0 text-secondary text-uppercase small fw-semibold">
-                              Notti
-                            </th>
-                            <th scope="col" className="text-end py-3 border-0 text-secondary text-uppercase small fw-semibold">
-                              Sabati
-                            </th>
-                            <th scope="col" className="text-end py-3 border-0 text-secondary text-uppercase small fw-semibold">
-                              Festivi
-                            </th>
-                            <th scope="col" className="text-end py-3 border-0 text-secondary text-uppercase small fw-semibold">
-                              Ore
-                            </th>
-                            <th scope="col" className="text-end pe-4 py-3 border-0 text-secondary text-uppercase small fw-semibold">
-                              Gg liberi
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {riepilogoAllPeople.map((r) => {
-                            const rowBg = r.rowColor ? `${r.rowColor}14` : undefined;
-                            return (
-                              <tr key={r.id} style={{ backgroundColor: rowBg }}>
-                                <td className="ps-4 py-3">
-                                  <div className="d-flex align-items-center gap-2 flex-wrap">
-                                    {r.isExtra ? (
-                                      <span className="badge rounded-pill text-bg-secondary flex-shrink-0" style={{ fontSize: 10 }}>
-                                        Extra
-                                      </span>
-                                    ) : null}
-                                    <span className="fw-semibold" style={r.rowColor ? { color: r.rowColor } : undefined}>
-                                      {r.label}
-                                    </span>
-                                  </div>
-                                  {r.professionalRole ? (
-                                    <div className="small text-secondary mt-1">{r.professionalRole}</div>
-                                  ) : null}
-                                </td>
-                                <td className="text-end">{r.shiftCount}</td>
-                                <td className="text-end text-secondary">{r.nightCount > 0 ? r.nightCount : "—"}</td>
-                                <td className="text-end text-secondary">{r.satCount > 0 ? r.satCount : "—"}</td>
-                                <td className="text-end text-secondary">{r.festiveCount > 0 ? r.festiveCount : "—"}</td>
-                                <td className="text-end fw-semibold">{r.hoursTotal}</td>
-                                <td className="text-end pe-4">{r.freeDays}</td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
+      <section id="report-persone" className="card mt-3">
+        <div className="card-body py-3">
+          <button
+            type="button"
+            className="btn btn-link text-decoration-none text-body p-0 w-100 text-start d-flex align-items-center justify-content-between gap-2"
+            onClick={() => setSectionOpen((p) => ({ ...p, persone: !p.persone }))}
+            aria-expanded={sectionOpen.persone}
+          >
+            <span className="h5 mb-0">Report persone</span>
+            <span className="small text-secondary">{sectionOpen.persone ? "Nascondi" : "Apri"}</span>
+          </button>
+          {sectionOpen.persone ? (
+            <div className="mt-3">
+              <div className="table-responsive border rounded-3">
+                <table className="table table-hover align-middle mb-0">
+                  <thead className="table-light">
+                    <tr>
+                      <th scope="col" className="ps-3 py-2 border-0 text-secondary text-uppercase small fw-semibold">
+                        Persona
+                      </th>
+                      <th scope="col" className="text-end py-2 border-0 text-secondary text-uppercase small fw-semibold">
+                        Turni
+                      </th>
+                      <th scope="col" className="text-end py-2 border-0 text-secondary text-uppercase small fw-semibold">
+                        Notti
+                      </th>
+                      <th scope="col" className="text-end py-2 border-0 text-secondary text-uppercase small fw-semibold">
+                        Sabati
+                      </th>
+                      <th scope="col" className="text-end py-2 border-0 text-secondary text-uppercase small fw-semibold">
+                        Festivi
+                      </th>
+                      <th scope="col" className="text-end py-2 border-0 text-secondary text-uppercase small fw-semibold">
+                        Ore
+                      </th>
+                      <th scope="col" className="text-end pe-3 py-2 border-0 text-secondary text-uppercase small fw-semibold">
+                        Gg liberi
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {riepilogoAllPeople.map((r) => {
+                      const rowBg = r.rowColor ? `${r.rowColor}14` : undefined;
+                      return (
+                        <tr key={r.id} style={{ backgroundColor: rowBg }}>
+                          <td className="ps-3 py-2">
+                            <div className="d-flex align-items-center gap-2 flex-wrap">
+                              {r.isExtra ? (
+                                <span className="badge rounded-pill text-bg-secondary flex-shrink-0" style={{ fontSize: 10 }}>
+                                  Extra
+                                </span>
+                              ) : null}
+                              <span className="fw-semibold" style={r.rowColor ? { color: r.rowColor } : undefined}>
+                                {r.label}
+                              </span>
+                            </div>
+                            {r.professionalRole ? (
+                              <div className="small text-secondary mt-1">{r.professionalRole}</div>
+                            ) : null}
+                          </td>
+                          <td className="text-end">{r.shiftCount}</td>
+                          <td className="text-end text-secondary">{r.nightCount > 0 ? r.nightCount : "—"}</td>
+                          <td className="text-end text-secondary">{r.satCount > 0 ? r.satCount : "—"}</td>
+                          <td className="text-end text-secondary">{r.festiveCount > 0 ? r.festiveCount : "—"}</td>
+                          <td className="text-end fw-semibold">{r.hoursTotal}</td>
+                          <td className="text-end pe-3">{r.freeDays}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              {solverContractAlerts.length > 0 ? (
+                <div className="mt-3">
+                  <ScheduleSolverRelaxationsReport alerts={solverContractAlerts} />
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      </section>
+
+      <section id="errori" className="card mt-3">
+        <div className="card-body py-3">
+          <button
+            type="button"
+            className="btn btn-link text-decoration-none p-0 w-100 text-start d-flex align-items-center justify-content-between gap-2"
+            style={{ color: unifiedGridIssues.problemCount > 0 ? "#b42318" : undefined }}
+            onClick={() => setSectionOpen((p) => ({ ...p, errori: !p.errori }))}
+            aria-expanded={sectionOpen.errori}
+          >
+            <span className="h5 mb-0 d-inline-flex align-items-center gap-2">
+              Errori
+              {unifiedGridIssues.problemCount > 0 ? (
+                <span className="badge text-bg-danger">{unifiedGridIssues.problemCount}</span>
+              ) : null}
+            </span>
+            <span className="small text-secondary">{sectionOpen.errori ? "Nascondi" : "Apri"}</span>
+          </button>
+          {sectionOpen.errori ? (
+            <div className="mt-3">
+              {!showGridControls ? (
+                <p className="text-secondary small mb-0">
+                  Genera i turni (con almeno un&apos;assegnazione) per vedere gli errori di copertura.
+                </p>
+              ) : unifiedGridIssues.days.length === 0 ? (
+                <p className="text-secondary small mb-0">Nessun errore.</p>
+              ) : (
+                <div className="small" style={{ maxHeight: 420, overflowY: "auto" }}>
+                  {unifiedGridIssues.days.map((day) => (
+                    <p key={day.dateStr} className="mb-2">
+                      {day.shifts.map((sh, i) => (
+                        <Fragment key={sh.cellKey}>
+                          {i > 0 ? " | " : null}
+                          <strong>{i === 0 ? `${day.dateLabel} ${sh.shiftName}` : sh.shiftName}</strong>{" "}
+                          {sh.problems.join(" | ")}
+                        </Fragment>
+                      ))}
+                    </p>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : null}
+        </div>
+      </section>
+
+      <section id="festivi" className="card mt-3">
+        <div className="card-body py-3">
+          <button
+            type="button"
+            className="btn btn-link text-decoration-none text-body p-0 w-100 text-start d-flex align-items-center justify-content-between gap-2"
+            onClick={() => setSectionOpen((p) => ({ ...p, festivi: !p.festivi }))}
+            aria-expanded={sectionOpen.festivi}
+          >
+            <span className="h5 mb-0">Festivi e eccezioni</span>
+            <span className="small text-secondary">{sectionOpen.festivi ? "Nascondi" : "Apri"}</span>
+          </button>
+          {sectionOpen.festivi ? (
+            <div className="mt-3">
+              <p className="small text-secondary mb-3">Override relativi a questo turno (non al calendario).</p>
+              <ScheduleHolidayOverridesPanel
+                scheduleId={scheduleId}
+                canEdit={canEditRules}
+                initialScheduleRules={scheduleRules}
+                shiftTypes={shiftTypes.map((st) => ({
+                  id: st.id,
+                  name: st.name,
+                  activeWeekdays: st.activeWeekdays,
+                }))}
+              />
+            </div>
+          ) : null}
+        </div>
+      </section>
+
+      <section id="regole" className="card mt-3">
+        <div className="card-body py-3">
+          <button
+            type="button"
+            className="btn btn-link text-decoration-none text-body p-0 w-100 text-start d-flex align-items-center justify-content-between gap-2"
+            onClick={() => setSectionOpen((p) => ({ ...p, regole: !p.regole }))}
+            aria-expanded={sectionOpen.regole}
+          >
+            <span className="h5 mb-0">Regole</span>
+            <span className="small text-secondary">{sectionOpen.regole ? "Nascondi" : "Apri"}</span>
+          </button>
+          {sectionOpen.regole ? (
+            <div className="mt-3">
+              <p className="small text-secondary mb-2">Regole di co-presenza o esclusione tra persone.</p>
+              {!canEditRules ? (
+                <p className="small text-warning mb-2">Modifica consentita solo quando il turno è in bozza.</p>
+              ) : null}
+
+              {rulesDraft.length === 0 ? (
+                <>
+                  <div className="border rounded-3 p-3">
+                    <p className="small text-secondary mb-0">Non ci sono regole.</p>
+                  </div>
+                  <div className="mt-3">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-success"
+                      onClick={() => openRuleModal(null)}
+                      disabled={!canEditRules || loadingKey !== null}
+                    >
+                      Aggiungi regola
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <div className="d-grid gap-2">
+                  {rulesDraft.map((r) => (
+                    <div
+                      key={r.id}
+                      className="border rounded-3 p-3 d-flex justify-content-between align-items-start gap-3 flex-wrap"
+                    >
+                      <div style={{ minWidth: 260, flex: 1 }}>
+                        <div className="fw-semibold">{r.name}</div>
+                        <div className="small text-secondary">
+                          {r.kind === "ALWAYS_WITH" ? "Deve stare con" : "Non deve stare con"} ·{" "}
+                          {r.dates && r.dates.length
+                            ? `${r.dates.length} giorni selezionati`
+                            : "Sempre (tutto il periodo)"}
+                        </div>
+                      </div>
+                      <div className="d-flex gap-2">
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-outline-secondary"
+                          onClick={() => openRuleModal(r.id)}
+                          disabled={loadingKey !== null || !canEditRules}
+                        >
+                          Modifica
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger turny-btn-action"
+                          onClick={() => setDeleteRuleTargetId(r.id)}
+                          disabled={loadingKey !== null || !canEditRules}
+                        >
+                          Elimina
+                        </button>
+                      </div>
                     </div>
-                    {solverContractAlerts.length > 0 ? (
-                      <div className="px-3 pb-3">
-                        <ScheduleSolverRelaxationsReport alerts={solverContractAlerts} />
-                      </div>
-                    ) : null}
+                  ))}
+                  <div className="d-flex justify-content-end mt-1">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-success"
+                      onClick={() => openRuleModal(null)}
+                      disabled={!canEditRules || loadingKey !== null}
+                    >
+                      Aggiungi regola
+                    </button>
                   </div>
                 </div>
-              </div>
+              )}
 
-              <div className="accordion-item">
-                <h2 className="accordion-header">
-                  <button
-                    type="button"
-                    className={`accordion-button ${reportAccordions.errori ? "" : "collapsed"} ${
-                      unifiedGridIssues.problemCount > 0 ? "text-danger" : ""
-                    }`}
-                    onClick={() => setReportAccordions((p) => ({ ...p, errori: !p.errori }))}
-                    aria-expanded={reportAccordions.errori}
-                  >
-                    Errori
-                    {unifiedGridIssues.problemCount > 0 ? (
-                      <span className="badge text-bg-danger ms-2">{unifiedGridIssues.problemCount}</span>
-                    ) : (
-                      <span className="badge text-bg-secondary ms-2">0</span>
-                    )}
-                  </button>
-                </h2>
-                <div className={`accordion-collapse collapse ${reportAccordions.errori ? "show" : ""}`}>
-                  <div className="accordion-body">
-                    {!showGridControls ? (
-                      <p className="text-secondary small mb-0">
-                        Genera i turni (con almeno un&apos;assegnazione) per vedere gli errori di copertura.
-                      </p>
-                    ) : unifiedGridIssues.days.length === 0 ? (
-                      <p className="text-secondary small mb-0">Nessun errore.</p>
-                    ) : (
-                      <div className="small" style={{ maxHeight: 420, overflowY: "auto" }}>
-                        {unifiedGridIssues.days.map((day) => (
-                          <p key={day.dateStr} className="mb-2">
-                            {day.shifts.map((sh, i) => (
-                              <Fragment key={sh.cellKey}>
-                                {i > 0 ? " | " : null}
-                                <strong>
-                                  {i === 0 ? `${day.dateLabel} ${sh.shiftName}` : sh.shiftName}
-                                </strong>{" "}
-                                {sh.problems.join(" | ")}
-                              </Fragment>
-                            ))}
-                          </p>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+              {solverRuleAlerts.length > 0 ? (
+                <div className="mt-3">
+                  <ScheduleSolverRelaxationsReport alerts={solverRuleAlerts} />
                 </div>
-              </div>
-
-              <div className="accordion-item" id="festivi">
-                <h2 className="accordion-header">
-                  <button
-                    type="button"
-                    className={`accordion-button ${reportAccordions.festivi ? "" : "collapsed"}`}
-                    onClick={() => setReportAccordions((p) => ({ ...p, festivi: !p.festivi }))}
-                    aria-expanded={reportAccordions.festivi}
-                  >
-                    Festivi e eccezioni
-                    <span className="badge text-bg-secondary ms-2">{holidayList.length}</span>
-                  </button>
-                </h2>
-                <div className={`accordion-collapse collapse ${reportAccordions.festivi ? "show" : ""}`}>
-                  <div className="accordion-body">
-                    <p className="small text-secondary mb-3">Override relativi a questo turno (non al calendario).</p>
-                    <ScheduleHolidayOverridesPanel
-                      scheduleId={scheduleId}
-                      canEdit={canEditRules}
-                      initialScheduleRules={scheduleRules}
-                      shiftTypes={shiftTypes.map((st) => ({
-                        id: st.id,
-                        name: st.name,
-                        activeWeekdays: st.activeWeekdays,
-                      }))}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="accordion-item" id="regole">
-                <h2 className="accordion-header">
-                  <button
-                    type="button"
-                    className={`accordion-button ${reportAccordions.regole ? "" : "collapsed"}`}
-                    onClick={() => setReportAccordions((p) => ({ ...p, regole: !p.regole }))}
-                    aria-expanded={reportAccordions.regole}
-                  >
-                    Regole
-                    <span className="badge text-bg-secondary ms-2">
-                      {rulesDraft.length + solverRuleAlerts.length}
-                    </span>
-                  </button>
-                </h2>
-                <div className={`accordion-collapse collapse ${reportAccordions.regole ? "show" : ""}`}>
-                  <div className="accordion-body">
-                    <p className="small text-secondary mb-2">Regole di co-presenza o esclusione tra persone.</p>
-                    {!canEditRules ? (
-                      <p className="small text-warning mb-2">Modifica consentita solo quando il turno è in bozza.</p>
-                    ) : null}
-
-                    {rulesDraft.length === 0 ? (
-                      <>
-                        <div className="border rounded-3 p-3">
-                          <p className="small text-secondary mb-0">Non ci sono regole.</p>
-                        </div>
-                        <div className="mt-3">
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-success"
-                            onClick={() => openRuleModal(null)}
-                            disabled={!canEditRules || loadingKey !== null}
-                          >
-                            Aggiungi regola
-                          </button>
-                        </div>
-                      </>
-                    ) : (
-                      <div className="d-grid gap-2">
-                        {rulesDraft.map((r) => (
-                          <div
-                            key={r.id}
-                            className="border rounded-3 p-3 d-flex justify-content-between align-items-start gap-3 flex-wrap"
-                          >
-                            <div style={{ minWidth: 260, flex: 1 }}>
-                              <div className="fw-semibold">{r.name}</div>
-                              <div className="small text-secondary">
-                                {r.kind === "ALWAYS_WITH" ? "Deve stare con" : "Non deve stare con"} ·{" "}
-                                {r.dates && r.dates.length
-                                  ? `${r.dates.length} giorni selezionati`
-                                  : "Sempre (tutto il periodo)"}
-                              </div>
-                            </div>
-                            <div className="d-flex gap-2">
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-outline-secondary"
-                                onClick={() => openRuleModal(r.id)}
-                                disabled={loadingKey !== null || !canEditRules}
-                              >
-                                Modifica
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-danger turny-btn-action"
-                                onClick={() => setDeleteRuleTargetId(r.id)}
-                                disabled={loadingKey !== null || !canEditRules}
-                              >
-                                Elimina
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                        <div className="d-flex justify-content-end mt-1">
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-success"
-                            onClick={() => openRuleModal(null)}
-                            disabled={!canEditRules || loadingKey !== null}
-                          >
-                            Aggiungi regola
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {solverRuleAlerts.length > 0 ? (
-                      <div className="mt-3">
-                        <ScheduleSolverRelaxationsReport alerts={solverRuleAlerts} />
-                      </div>
-                    ) : null}
-                  </div>
-                </div>
-              </div>
+              ) : null}
             </div>
           ) : null}
         </div>
