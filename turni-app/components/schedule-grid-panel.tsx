@@ -903,21 +903,6 @@ export function ScheduleGridPanel({
     [solverRelaxationAlerts],
   );
 
-  const solverRuleAlerts = useMemo(() => {
-    const raw = Array.isArray(solverRelaxationAlerts) ? solverRelaxationAlerts : [];
-    return raw.filter((a) => {
-      if (!isSolverRelaxationAlert(a)) return false;
-      const t = String((a as { type?: unknown }).type);
-      return (
-        t === "DOW_RULE_RELAXED" ||
-        t === "ALWAYS_WITH_RELAXED" ||
-        t === "NEVER_WITH_RELAXED" ||
-        t === "REQ_DATE_MISS" ||
-        t === "REQ_SHIFT_MISS"
-      );
-    });
-  }, [solverRelaxationAlerts]);
-
   const solverContractAlerts = useMemo(() => {
     const raw = Array.isArray(solverRelaxationAlerts) ? solverRelaxationAlerts : [];
     return raw.filter((a) => {
@@ -3149,7 +3134,7 @@ export function ScheduleGridPanel({
       <section id="regole" className="border-bottom py-3 mt-2">
         <SectionHeader
           title="Regole"
-          subtitle="Co-presenza tra persone e compromessi del motore"
+          subtitle="Co-presenza o esclusione tra persone"
           open={sectionOpen.regole}
           onToggle={() => setSectionOpen((p) => ({ ...p, regole: !p.regole }))}
         />
@@ -3223,12 +3208,6 @@ export function ScheduleGridPanel({
                 </div>
               </div>
             )}
-
-            {solverRuleAlerts.length > 0 ? (
-              <div className="mt-2">
-                <ScheduleSolverRelaxationsReport alerts={solverRuleAlerts} />
-              </div>
-            ) : null}
           </div>
         ) : null}
       </section>
