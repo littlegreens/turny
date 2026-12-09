@@ -337,12 +337,16 @@ function SectionHeader(props: {
         </div>
         <div className="small text-secondary fw-normal mt-1 mb-0">{subtitle}</div>
       </div>
-      <span
-        className="text-secondary flex-shrink-0 fw-normal"
-        style={{ fontSize: 14, lineHeight: 1, marginTop: 6 }}
-        aria-hidden
-      >
-        {open ? "▲" : "▼"}
+      <span className="flex-shrink-0" style={{ marginTop: 2, lineHeight: 0 }} aria-hidden>
+        {open ? (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" height="24" width="24" fill="#1f1f1f">
+            <path d="M12,10.8L7.4,15.4L6,14l6-6l6,6l-1.4,1.4L12,10.8Z" />
+          </svg>
+        ) : (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" height="24" width="24" fill="#1f1f1f">
+            <path d="M12,15.4l-6-6L7.4,8L12,12.6L16.6,8L18,9.4l-6,6Z" />
+          </svg>
+        )}
       </span>
     </button>
   );
