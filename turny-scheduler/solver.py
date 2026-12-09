@@ -29,14 +29,25 @@ def _fmt_date_it(date_str: str) -> str:
     return f"{d.day:02d}/{d.month:02d}/{d.year}"
 
 
+def _rule_label_short(rule_name: str, *, fallback: str = "calendario") -> str:
+    """Toglie il prefisso «Regola » per evitare «viola regola Regola …»."""
+    r = (rule_name or "").strip()
+    if not r:
+        return fallback
+    low = r.lower()
+    if low.startswith("regola "):
+        r = r[7:].strip()
+    return r or fallback
+
+
 def _dow_relaxed_plain_message(meta: dict[str, Any]) -> str:
-    """Testo corto per report / UI: «Nome viola regola NomeRegola»."""
+    """Testo corto: «Nome viola regola Sabato + domenica»."""
     lbl = str(meta.get("memberLabel", "?")).strip() or "?"
     rname = str(meta.get("ruleName") or "").strip()
     if not rname:
         kind = str(meta.get("ruleKind", ""))
         rname = "Sabato + domenica" if "DAY" in kind else "calendario"
-    return f"{lbl} viola regola {rname}"
+    return f"{lbl} viola regola {_rule_label_short(rname)}"
 
 
 def js_utcdow_from_iso(date_str: str) -> int:

@@ -3,6 +3,7 @@ import {
   formatIsoDateIt,
   isSolverRelaxationAlert,
   shortenSolverAlertMessage,
+  shortRuleDisplayName,
   solverRelaxationShortTitle,
 } from "@/lib/solver-relaxations-report";
 
@@ -61,7 +62,7 @@ export function ScheduleSolverRelaxationsReport({ alerts, showEmptyHint, monthRe
                 {type === "DOW_RULE_RELAXED" ? (
                   <p className="small mb-0 text-body">
                     {chi ? <>{chi} viola regola </> : null}
-                    {nomeRegola ? <strong>{nomeRegola}</strong> : msg}
+                    {nomeRegola ? <strong>{shortRuleDisplayName(nomeRegola)}</strong> : msg}
                     {!chi && !nomeRegola ? msg : null}
                   </p>
                 ) : (

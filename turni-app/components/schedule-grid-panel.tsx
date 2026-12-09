@@ -290,13 +290,14 @@ function formatDateIt(isoDate: string) {
   return new Intl.DateTimeFormat("it-IT").format(d);
 }
 
-/** Evidenzia in bold il nome regola: «Nome viola regola Regola X». */
+/** Evidenzia in bold il nome regola: «Nome viola regola Sabato + domenica». */
 function renderIssueProblem(text: string) {
   const m = text.match(/^(.+?)\s+viola regola\s+(.+)$/i);
   if (m) {
+    const rule = m[2].replace(/^regola\s+/i, "").trim() || m[2];
     return (
       <>
-        {m[1]} viola regola <strong>{m[2]}</strong>
+        {m[1]} viola regola <strong>{rule}</strong>
       </>
     );
   }
@@ -315,29 +316,33 @@ function SectionHeader(props: {
   return (
     <button
       type="button"
-      className="btn p-0 border-0 bg-transparent shadow-none w-100 text-start d-flex align-items-start justify-content-between gap-2"
+      className="w-100 text-start d-flex align-items-start justify-content-between gap-2"
       onClick={onToggle}
       aria-expanded={open}
+      style={{
+        appearance: "none",
+        background: "transparent",
+        border: "none",
+        boxShadow: "none",
+        outline: "none",
+        padding: 0,
+        margin: 0,
+        cursor: "pointer",
+      }}
     >
       <div className="min-w-0 pe-2">
-        <div className={`h5 mb-0 d-inline-flex align-items-center gap-2 flex-wrap ${titleClassName ?? "text-body"}`}>
+        <div className={`h5 mb-0 fw-semibold d-inline-flex align-items-center gap-2 flex-wrap ${titleClassName ?? "text-body"}`}>
           {title}
           {badge}
         </div>
-        <div className="small text-secondary mt-1 mb-0">{subtitle}</div>
+        <div className="small text-secondary fw-normal mt-1 mb-0">{subtitle}</div>
       </div>
       <span
-        className="text-secondary flex-shrink-0"
-        style={{
-          fontSize: 22,
-          lineHeight: 1,
-          marginTop: 2,
-          transition: "transform 0.15s ease",
-          transform: open ? "rotate(90deg)" : "rotate(0deg)",
-        }}
+        className="text-secondary flex-shrink-0 fw-normal"
+        style={{ fontSize: 14, lineHeight: 1, marginTop: 6 }}
         aria-hidden
       >
-        ›
+        {open ? "▲" : "▼"}
       </span>
     </button>
   );
@@ -2995,8 +3000,8 @@ export function ScheduleGridPanel({
       )}
       </section>
 
-      <div className="mt-3">
-      <section id="report-persone" className="border-bottom py-2">
+      <div className="mt-5">
+      <section id="report-persone" className="border-bottom py-3">
         <SectionHeader
           title="Persone"
           subtitle="Tabella riepilogativa per persona"
@@ -3004,7 +3009,7 @@ export function ScheduleGridPanel({
           onToggle={() => setSectionOpen((p) => ({ ...p, persone: !p.persone }))}
         />
         {sectionOpen.persone ? (
-          <div className="pt-2 pb-2">
+          <div className="pt-3 pb-3">
             <div className="table-responsive">
               <table className="table table-hover align-middle mb-0">
                 <thead className="table-light">
@@ -3073,7 +3078,7 @@ export function ScheduleGridPanel({
         ) : null}
       </section>
 
-      <section id="errori" className="border-bottom py-2">
+      <section id="errori" className="border-bottom py-3 mt-2">
         <SectionHeader
           title="Errori"
           subtitle="Elenco degli alert presenti sulla griglia"
@@ -3087,7 +3092,7 @@ export function ScheduleGridPanel({
           }
         />
         {sectionOpen.errori ? (
-          <div className="pt-2 pb-2">
+          <div className="pt-3 pb-3">
             {!showGridControls ? (
               <p className="text-secondary small mb-0">
                 Genera i turni (con almeno un&apos;assegnazione) per vedere gli errori di copertura.
@@ -3118,7 +3123,7 @@ export function ScheduleGridPanel({
         ) : null}
       </section>
 
-      <section id="festivi" className="border-bottom py-2">
+      <section id="festivi" className="border-bottom py-3 mt-2">
         <SectionHeader
           title="Festivi e eccezioni"
           subtitle="Override festivi di questo periodo"
@@ -3126,7 +3131,7 @@ export function ScheduleGridPanel({
           onToggle={() => setSectionOpen((p) => ({ ...p, festivi: !p.festivi }))}
         />
         {sectionOpen.festivi ? (
-          <div className="pt-2 pb-2">
+          <div className="pt-3 pb-3">
             <ScheduleHolidayOverridesPanel
               scheduleId={scheduleId}
               canEdit={canEditRules}
@@ -3141,7 +3146,7 @@ export function ScheduleGridPanel({
         ) : null}
       </section>
 
-      <section id="regole" className="border-bottom py-2">
+      <section id="regole" className="border-bottom py-3 mt-2">
         <SectionHeader
           title="Regole"
           subtitle="Co-presenza tra persone e compromessi del motore"
@@ -3149,7 +3154,7 @@ export function ScheduleGridPanel({
           onToggle={() => setSectionOpen((p) => ({ ...p, regole: !p.regole }))}
         />
         {sectionOpen.regole ? (
-          <div className="pt-2 pb-2">
+          <div className="pt-3 pb-3">
             {!canEditRules ? (
               <p className="small text-warning mb-2">Modifica consentita solo quando il turno è in bozza.</p>
             ) : null}

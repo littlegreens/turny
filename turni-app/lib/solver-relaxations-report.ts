@@ -143,15 +143,23 @@ export function formatIsoDateIt(iso: string): string {
   }
 }
 
+/** Toglie «Regola » iniziale dal nome configurato. */
+export function shortRuleDisplayName(ruleName: string | null | undefined, fallback = "calendario"): string {
+  let r = (ruleName ?? "").trim();
+  if (!r) return fallback;
+  if (/^regola\s+/i.test(r)) r = r.replace(/^regola\s+/i, "").trim();
+  return r || fallback;
+}
+
 /** Accorcia messaggi lunghi già salvati (vecchie generazioni). */
 export function shortenSolverAlertMessage(raw: string, memberLabel?: string | null, ruleName?: string | null): string {
   const name = (memberLabel ?? "").trim();
-  const rule = (ruleName ?? "").trim();
+  const rule = shortRuleDisplayName(ruleName, "");
   if (name && rule) return `${name} viola regola ${rule}`;
   const m = raw.match(/Persona coinvolta:\s*([^.]+)\.\s*«([^»]+)»/i);
-  if (m) return `${m[1].trim()} viola regola ${m[2].trim()}`;
+  if (m) return `${m[1].trim()} viola regola ${shortRuleDisplayName(m[2])}`;
   const m2 = raw.match(/^(.+?) viola regola (.+)$/i);
-  if (m2) return `${m2[1].trim()} viola regola ${m2[2].trim()}`;
+  if (m2) return `${m2[1].trim()} viola regola ${shortRuleDisplayName(m2[2])}`;
   return raw.length > 120 ? `${raw.slice(0, 117)}…` : raw;
 }
 
@@ -177,10 +185,10 @@ export function solverPersonDateHint(
       ((t === "REQ_DATE_MISS" || t === "REQ_SHIFT_MISS") && a.date === dateStr);
     if (!matchesDate) continue;
     if (t === "DOW_RULE_RELAXED") {
-      const rule =
-        typeof a.ruleName === "string" && a.ruleName.trim()
-          ? a.ruleName.trim()
-          : "calendario";
+      const rule = shortRuleDisplayName(
+        typeof a.ruleName === "string" ? a.ruleName : null,
+        "calendario",
+      );
       return `${name} viola regola ${rule}`;
     }
     if (t === "REQ_DATE_MISS") return `${name} obbligo giorno non nel piano`;
